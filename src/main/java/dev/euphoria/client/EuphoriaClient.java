@@ -13,7 +13,7 @@ import net.minecraft.entity.LivingEntity;
 
 public class EuphoriaClient implements ClientModInitializer {
     public static final int DURATION = 80;
-    public record Hit(int zone, float damage, long start) {
+    public record Hit(int zone, float damage, long start, boolean front) {
         public float age(LivingEntity e, float tickDelta) { return e.getWorld().getTime() - start + tickDelta; }
         public float weight(LivingEntity e, float tickDelta) {
             float age = age(e, tickDelta);
@@ -70,7 +70,7 @@ public class EuphoriaClient implements ClientModInitializer {
             // очередь из автомата не должна перезапускать анимацию каждый выстрел
             long start = old != null && old.zone() == wound.zone() && world.getTime() - old.start() < 40
                     ? world.getTime() - 4 : world.getTime();
-            HITS.put(wound.entityId(), new Hit(wound.zone(), damage, start));
+            HITS.put(wound.entityId(), new Hit(wound.zone(), damage, start, wound.front()));
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (!client.isPaused()) BALANCE.values().removeIf(Balance::step);
