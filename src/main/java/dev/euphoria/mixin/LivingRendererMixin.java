@@ -39,6 +39,7 @@ public abstract class LivingRendererMixin<T extends LivingEntity, M extends Enti
         var balance = EuphoriaClient.BALANCE.get(entity.getId());
         float w = hit == null ? 0 : hit.weight(entity, tickDelta);
         if (entity.deathTime == 0) Characters.apply(current, entity, tickDelta);
+        if (entity.deathTime == 0 && current instanceof BipedEntityModel<?> hurt) Skeleton.wounded(hurt, entity);
         if (current instanceof BipedEntityModel<?> biped && !entity.isBaby()
                 && (entity.deathTime > 0 || Skeleton.active(entity.getId()))) {
             Skeleton.pose(biped, entity, tickDelta);

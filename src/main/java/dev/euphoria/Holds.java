@@ -9,6 +9,8 @@ import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.entity.MovementType;
+import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.math.Vec3d;
@@ -47,7 +49,9 @@ public final class Holds {
             Vec3d to = new Vec3d(report.x(), report.y(), report.z());
             if (!Double.isFinite(to.lengthSquared()) || !Float.isFinite(report.yaw())) return;
             Vec3d delta = to.subtract(mob.getPos());
-            if (delta.length() > 1.5 || to.distanceTo(hold.start) > 8) return;
+            if (to.distanceTo(hold.start) > 16) return;
+            // большой разрыв догоняется постепенно, а не отбрасывается
+            if (delta.length() > 0.5) delta = delta.normalize().multiply(0.5);
             hold.silent = 0;
             hold.reported = true;
             mob.move(MovementType.SELF, delta); // move не пускает сквозь стены
@@ -60,7 +64,10 @@ public final class Holds {
         });
         ServerTickEvents.END_SERVER_TICK.register(server -> HOLDS.entrySet().removeIf(entry -> {
             MobEntity mob = entry.getKey();
-            if (!mob.isAlive() || mob.isRemoved() || ++entry.getValue().silent > 10) {
+            if (!mob.isAlive() || mob.isRemoved() || ++entry.getValue().silent > 40) {
+                if (entry.getValue().reported && mob.isAlive()) { // после подъёма ещё долго ковыляет
+                    mob.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, 300, 2, false, false));
+                }
                 setDown(mob, false);
                 return true;
             }

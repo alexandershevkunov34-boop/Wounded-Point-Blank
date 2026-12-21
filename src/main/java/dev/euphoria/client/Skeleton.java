@@ -34,6 +34,7 @@ public final class Skeleton {
         float yaw;
         float strength = 1, pain, pendingPush;
         int limp, zone, age, retreat, stepWait;
+        int fade; // плавный переход обратно к обычной анимации
         int ground = -1; // сколько тиков прошло с падения, -1 — на ногах
         boolean crawler;
         float burst; // сколько пуль поймано за последнее время
@@ -41,7 +42,28 @@ public final class Skeleton {
     private static final Map<Integer, Body> BODIES = new HashMap<>();
 
     public static boolean active(int id) { return BODIES.containsKey(id); }
-    public static void clear() { BODIES.clear(); }
+    public static void clear() { BODIES.clear(); WOUNDED.clear(); }
+
+    // после подъёма моб ещё какое-то время ведёт себя как раненый: {зона, до какого возраста}
+    private static final Map<Integer, int[]> WOUNDED = new HashMap<>();
+
+    public static void wounded(BipedEntityModel<?> m, LivingEntity e) {
+        int[] state = WOUNDED.get(e.getId());
+        if (state == null) return;
+        if (e.age > state[1]) { WOUNDED.remove(e.getId()); return; }
+        float w = Math.min(1, (state[1] - e.age) / 60f);
+        Poses.save(m.head, m.hat, m.body, m.rightArm, m.leftArm, m.rightLeg, m.leftLeg);
+        switch (state[0]) {
+            case Wound.RARM -> Poses.aim(m.leftArm, -5, 6, -2, w);
+            case Wound.LARM -> Poses.aim(m.rightArm, 5, 6, -2, w);
+            case Wound.RLEG -> { m.rightLeg.pitch *= 1 - 0.7f * w; m.rightLeg.roll += 0.12f * w; Poses.aim(m.rightArm, -2, 12, -2, w); }
+            case Wound.LLEG -> { m.leftLeg.pitch *= 1 - 0.7f * w; m.leftLeg.roll -= 0.12f * w; Poses.aim(m.leftArm, 2, 12, -2, w); }
+            case Wound.HEAD -> Poses.aim(m.rightArm, -2, -3, -4, w);
+            default -> Poses.aim(m.leftArm, 1, 8, -3, w);
+        }
+        m.head.pitch += 0.3f * w;
+        m.hat.copyTransform(m.head);
+    }
 
     public static void hit(int id, int zone, boolean front, float damage, boolean owner) {
         Body b = BODIES.computeIfAbsent(id, k -> new Body());
@@ -51,6 +73,7 @@ public final class Skeleton {
         b.front = front;
         b.owner = owner;
         b.age = 0;
+        b.fade = 0;
         b.pain = Math.min(1, b.pain + 0.45f + power * 0.05f);
         b.pendingPush += 0.03f + power * 0.005f;
         if (b.ground > 10) { // попали в лежащего или встающего: снова прижимает к земле
@@ -85,6 +108,7 @@ public final class Skeleton {
     }
 
     private static boolean tick(ClientWorld world, LivingEntity e, Body b) {
+        if (b.fade > 0) return ++b.fade > 20;
         b.age++;
         boolean dead = e.deathTime > 0;
         int riseAt = b.crawler ? 130 : 60; // сначала лежит (и ползёт), потом медленно встаёт
@@ -227,6 +251,15 @@ public final class Skeleton {
                 }
             }
         }
+        if (!dead && lying && b.burst < 2) {
+            double breath = Math.sin((b.age + e.getId()) * 0.22);
+            goal[SR] = b.p[SR].add(0, 0.05 * breath, 0);
+            goal[SL] = b.p[SL].add(0, 0.05 * breath, 0);
+            muscle[SR] = muscle[SL] = 0.03f;
+            goal[HEAD] = b.p[HEAD].add(sideways.multiply(0.15 * Math.sin(b.age * 0.05))).add(0, 0.04 * b.pain, 0);
+            muscle[HEAD] = 0.02f;
+        }
+
         // ползёт: руки по очереди тянутся вперёд и подтягивают тело
         boolean crawling = !dead && b.crawler && b.ground >= 40 && b.ground < riseAt && b.burst < 2;
         Vec3d crawl = flat(chest.subtract(hips));
@@ -234,14 +267,14 @@ public final class Skeleton {
         double pulling = 0;
         if (crawling) {
             for (int i = 0; i < 2; i++) {
-                double phase = ((b.ground + i * 12) % 24) / 24.0;
+                double phase = ((b.ground + i * 20) % 40) / 40.0;
                 int hand = i == 0 ? AR : AL, shoulder = i == 0 ? SR : SL;
                 boolean reaching = phase < 0.5; // вынос руки по воздуху, потом упор и тяга
                 double ahead = reaching ? -0.1 + 1.4 * phase : 0.6 - 1.4 * (phase - 0.5);
                 Vec3d to = b.p[shoulder].add(crawl.multiply(ahead));
                 goal[hand] = new Vec3d(to.x, floor + (reaching ? 0.25 : 0.03), to.z);
                 muscle[hand] = 0.14f;
-                if (!reaching) pulling = 0.0035;
+                if (!reaching) pulling = 0.004;
             }
             muscle[HR] = muscle[HL] = muscle[FR] = muscle[FL] = 0;
         }
@@ -268,7 +301,11 @@ public final class Skeleton {
                 Vec3d pull = goal[i].subtract(b.p[i]).multiply(muscle[i]);
                 b.p[i] = b.p[i].add(pull);
                 b.old[i] = b.old[i].add(pull.multiply(0.7)); // гасим, чтобы мышцы не дрожали
-                if (pulling > 0 && i <= HL) b.p[i] = b.p[i].add(crawl.multiply(pulling));
+                if (pulling > 0 && i <= HL) {
+                    Vec3d shift = crawl.multiply(pulling);
+                    b.p[i] = b.p[i].add(shift);
+                    b.old[i] = b.old[i].add(shift);
+                }
             }
             for (int it = 0; it < 6; it++) {
                 for (int l = 0; l < LINKS.length; l++) {
@@ -306,9 +343,21 @@ public final class Skeleton {
                 b.old[i] = b.old[i].add(shift);
             }
         }
-        boolean rested = !dead && b.strength > 0.97f && b.pain < 0.08f
-                && b.p[HEAD].distanceTo(goal[HEAD]) < 0.2 && flat(now.subtract(e.getPos())).length() < 0.25;
-        return rested || b.age > 400 || b.p[HEAD].distanceTo(e.getPos()) > 8;
+        double gap = flat(now.subtract(e.getPos())).length();
+        if (b.owner && !dead && gap > 1.2) { // моб упёрся в стену: тело не уходит дальше него
+            Vec3d shift = flat(e.getPos().subtract(now)).multiply(0.1);
+            for (int i = 0; i < N; i++) {
+                b.p[i] = b.p[i].add(shift);
+                b.old[i] = b.old[i].add(shift);
+            }
+        }
+        boolean done = !dead && b.ground < 0 && b.strength > 0.97f && b.age > 60 && gap < 0.35;
+        if (done || (!dead && b.age > 600)) {
+            b.fade = 1;
+            System.arraycopy(b.p, 0, b.shown, 0, N);
+            WOUNDED.put(e.getId(), new int[] {b.zone, e.age + 300});
+        }
+        return gap > 12;
     }
 
     // стопа не может перейти на чужую сторону от таза
@@ -411,6 +460,9 @@ public final class Skeleton {
         Vec3d neck = chest.subtract(down.multiply(2));
 
         Poses.save(m.head, m.hat, m.body, m.rightArm, m.leftArm, m.rightLeg, m.leftLeg);
+        ModelPart[] parts = {m.head, m.body, m.rightArm, m.leftArm, m.rightLeg, m.leftLeg};
+        float[][] animated = new float[parts.length][];
+        for (int i = 0; i < parts.length; i++) animated[i] = state(parts[i]);
         orient(m.body, neck, across, down);
         Vec3d headDown = neck.subtract(v[HEAD]).normalize();
         orient(m.head, neck, across.subtract(headDown.multiply(across.dotProduct(headDown))).normalize(), headDown);
@@ -419,6 +471,20 @@ public final class Skeleton {
         point(m.leftArm, v[SL], v[AL]);
         point(m.rightLeg, v[HR], v[FR]);
         point(m.leftLeg, v[HL], v[FL]);
+        if (b.fade > 0) { // перетекаем из позы тела в анимацию моба
+            float w = Poses.ease(0, 20, b.fade - 1 + tickDelta);
+            for (int i = 0; i < parts.length; i++) {
+                float[] now = state(parts[i]), to = animated[i];
+                for (int j = 0; j < 6; j++) {
+                    float diff = to[j] - now[j];
+                    if (j >= 3) diff = (float) Math.atan2(Math.sin(diff), Math.cos(diff));
+                    now[j] += diff * w;
+                }
+                parts[i].setPivot(now[0], now[1], now[2]);
+                parts[i].setAngles(now[3], now[4], now[5]);
+            }
+            m.hat.copyTransform(m.head);
+        }
     }
 
     private static void limb(float[][] pose, int end, int joint, ModelPart part, float length) {
@@ -426,6 +492,10 @@ public final class Skeleton {
         pose[end][0] = pose[joint][0] - MathHelper.sin(part.roll) * cp * length;
         pose[end][1] = pose[joint][1] + MathHelper.cos(part.roll) * cp * length;
         pose[end][2] = pose[joint][2] + MathHelper.sin(part.pitch) * length;
+    }
+
+    private static float[] state(ModelPart p) {
+        return new float[] {p.pivotX, p.pivotY, p.pivotZ, p.pitch, p.yaw, p.roll};
     }
 
     private static void orient(ModelPart part, Vec3d pivot, Vec3d x, Vec3d y) {
