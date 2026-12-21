@@ -17,6 +17,8 @@ public final class Gait {
         float time = e.age + tickDelta + e.getId() * 17; // чтобы мобы не двигались синхронно
         float idle = 1 - Math.min(1, speed * 4);
         float step = MathHelper.cos(phase);
+        // у каждого своя манера: шире или сдержаннее шаг
+        speed *= 0.85f + Math.floorMod(e.getId(), 7) * 0.05f;
 
         // нога быстро выносится вперёд и дольше стоит на опоре
         float skew = 0.22f * MathHelper.sin(phase * 2);

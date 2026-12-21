@@ -75,6 +75,6 @@ public class EuphoriaClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (!client.isPaused()) BALANCE.values().removeIf(Balance::step);
         });
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> { HITS.clear(); MARKS.clear(); BALANCE.clear(); });
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> { HITS.clear(); MARKS.clear(); BALANCE.clear(); Springs.clear(); });
     }
 }

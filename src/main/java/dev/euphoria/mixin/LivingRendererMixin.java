@@ -4,6 +4,9 @@ import dev.euphoria.client.EuphoriaClient;
 import dev.euphoria.client.Gait;
 import dev.euphoria.client.Marks;
 import dev.euphoria.client.Poses;
+import dev.euphoria.client.Ragdoll;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import dev.euphoria.client.Springs;
 import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.render.entity.LivingEntityRenderer;
 import net.minecraft.client.render.entity.model.BipedEntityModel;
@@ -33,14 +36,16 @@ public abstract class LivingRendererMixin<T extends LivingEntity, M extends Enti
         Object current = model;
         if (current instanceof BipedEntityModel<?> biped) Gait.biped(biped, entity, tickDelta);
         var hit = EuphoriaClient.HITS.get(entity.getId());
-        if (hit == null) return;
-        float w = hit.weight(entity, tickDelta);
-        if (w <= 0) return;
-        if (current instanceof BipedEntityModel<?> biped) {
+        float w = hit == null ? 0 : hit.weight(entity, tickDelta);
+        if (entity.deathTime > 0 && current instanceof BipedEntityModel<?> biped) {
+            Ragdoll.deadBiped(biped, entity, tickDelta);
+        } else if (w > 0 && current instanceof BipedEntityModel<?> biped) {
             Poses.biped(biped, hit.zone(), w, hit.age(entity, tickDelta), hit.damage() >= 100);
-        } else if (current instanceof QuadrupedEntityModel<?>) {
+        } else if (w > 0 && current instanceof QuadrupedEntityModel<?>) {
             Poses.quadruped(model, hit.zone(), w);
         }
+        if (current instanceof BipedEntityModel<?> biped) Springs.biped(biped, entity, tickDelta);
+        Ragdoll.loose(current, entity, tickDelta);
     }
 
     @Inject(method = "render(Lnet/minecraft/entity/LivingEntity;FFLnet/minecraft/client/util/math/MatrixStack;Lnet/minecraft/client/render/VertexConsumerProvider;I)V",
@@ -63,11 +68,24 @@ public abstract class LivingRendererMixin<T extends LivingEntity, M extends Enti
         }
     }
 
+    @Inject(method = "getLyingAngle", at = @At("HEAD"), cancellable = true)
+    private void euphoria$noSideDeath(T entity, CallbackInfoReturnable<Float> cir) {
+        if (entity instanceof MobEntity) cir.setReturnValue(0f);
+    }
+
     // Реакция всего тела: пошатывание и падение. Работает на любой модели
     @Inject(method = "setupTransforms", at = @At("TAIL"))
     private void euphoria$body(T entity, MatrixStack matrices, float progress, float bodyYaw,
                                float tickDelta, float scale, CallbackInfo ci) {
         if (!(entity instanceof MobEntity) || entity.hasVehicle() || entity.isSleeping()) return;
+        if (entity.deathTime > 0) {
+            // вместо ванильного заваливания на бок падает по направлению выстрела
+            var last = EuphoriaClient.HITS.get(entity.getId());
+            float k = Ragdoll.fall(entity, tickDelta);
+            matrices.translate(0, 0.15f * k, 0);
+            matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees((last != null && !last.front() ? -86 : 86) * k));
+            return;
+        }
         // вес при ходьбе: наклон вперёд, перенос веса, крен в повороте
         float speed = Math.min(1, entity.limbAnimator.getSpeed(tickDelta));
         float phase = entity.limbAnimator.getPos(tickDelta) * 0.6662f;
@@ -89,7 +107,13 @@ public abstract class LivingRendererMixin<T extends LivingEntity, M extends Enti
             back = MathHelper.lerp(down, back, -82) + 7 * bounce;
             side += 6 * down * MathHelper.sin(age * 0.2f);
         }
-        matrices.translate(0, 0.15f * down, 0);
+        if (down <= 0) {
+            float[] lean = Springs.lean(entity, tickDelta, back, side);
+            back = lean[0];
+            side = lean[1];
+        }
+        float bob = 0.05f * speed * Math.abs(MathHelper.cos(phase));
+        matrices.translate(0, bob + 0.15f * down, 0);
         matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(back));
         matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(side));
     }

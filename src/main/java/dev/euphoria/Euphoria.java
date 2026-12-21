@@ -64,6 +64,18 @@ public class Euphoria implements ModInitializer {
                 ServerPlayNetworking.send(player, wound);
             }
         });
+        // смертельный выстрел: направление падения и кровь
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (!(entity instanceof MobEntity mob) || !isGunHit(source)) return;
+            Vec3d to = source.getAttacker().getPos().subtract(mob.getPos());
+            double yaw = Math.toRadians(mob.bodyYaw);
+            boolean front = to.x * -Math.sin(yaw) + to.z * Math.cos(yaw) > 0;
+            blood((ServerWorld) mob.getWorld(), mob.getBoundingBox().getCenter(), 10, 0.1);
+            Wound wound = new Wound(mob.getId(), Wound.TORSO, 100, front);
+            for (ServerPlayerEntity player : PlayerLookup.tracking(mob)) {
+                ServerPlayNetworking.send(player, wound);
+            }
+        });
         ServerTickEvents.END_SERVER_TICK.register(server -> STUNS.entrySet().removeIf(e -> tick(e.getKey(), e.getValue())));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> STUNS.clear());
     }
