@@ -40,6 +40,7 @@ public final class Skeleton {
         int variant;
         float heading = Float.NaN;
         Vec3d lyingDir, handRight, handLeft; // направление лежащего тела и точки упора ладоней
+        int lie = 1; // 1 — лежит ничком, -1 — на спине (чтобы не переворачивало)
         float effort; // насколько решительно пытается встать
         float burst; // сколько пуль поймано за последнее время
     }
@@ -200,6 +201,8 @@ public final class Skeleton {
             if (b.lyingDir == null) {
                 Vec3d dir = flat(chest.subtract(hips));
                 b.lyingDir = dir.lengthSquared() < 0.01 ? forward : dir.normalize();
+                Vec3d across = new Vec3d(-b.lyingDir.z, 0, b.lyingDir.x);
+                b.lie = b.p[SR].subtract(b.p[SL]).dotProduct(across) >= 0 ? 1 : -1;
             }
             b.heading = (float) Math.toDegrees(Math.atan2(-b.lyingDir.x, b.lyingDir.z));
         }
@@ -224,7 +227,7 @@ public final class Skeleton {
         boolean lying = com.y - ground(world, hips) < 0.45;
         Vec3d crawl = b.lyingDir != null ? b.lyingDir : flat(chest.subtract(hips));
         crawl = crawl.lengthSquared() < 0.01 ? forward : crawl.normalize();
-        Vec3d right = new Vec3d(-crawl.z, 0, crawl.x);
+        Vec3d right = new Vec3d(-crawl.z, 0, crawl.x).multiply(b.ground >= 6 ? b.lie : 1);
         boolean crawling = !dead && b.crawler && b.ground >= 30 && b.ground < riseAt && b.burst < 2;
         double pulling = 0;
 
@@ -238,6 +241,7 @@ public final class Skeleton {
                     0.5, 0.05, -0.75, 0.04);
             for (int i = 0; i < N; i++) {
                 goal[i] = flatPose[i];
+                if (b.lie < 0 && i > HEAD) goal[i] = flatPose[i % 2 == 1 ? i + 1 : i - 1]; // правые и левые местами
                 muscle[i] = crawling ? (i <= HL ? 0.14f : 0.05f) : i <= HL ? 0.025f : 0.015f;
             }
             if (crawling) {
@@ -251,7 +255,11 @@ public final class Skeleton {
                     if (!reaching) pulling = 0.004;
                 }
                 muscle[FR] = muscle[FL] = 0.02f;
-                if (solid(world, base.add(crawl.multiply(1.35)).add(0, 0.3, 0))) pulling = 0; // впереди стена
+                if (solid(world, base.add(crawl.multiply(1.35)).add(0, 0.3, 0))) {
+                    pulling = 0; // впереди стена: не долбится в неё, а плавно сворачивает
+                    double c = Math.cos(0.06), n = Math.sin(0.06);
+                    b.lyingDir = new Vec3d(crawl.x * c - crawl.z * n, 0, crawl.x * n + crawl.z * c);
+                }
             } else if (b.pain > 0.1f) { // разные раны — разное поведение на земле
                 double rock = Math.sin((b.ground + e.getId()) * 0.09);
                 switch (b.zone) {
@@ -304,9 +312,25 @@ public final class Skeleton {
             muscle[AR] = muscle[AL] = 0.18f;
         } else if (!dead && b.pain > 0.08f) {
             stagger(b, goal, muscle, forward, sideways, chest, hips);
+            if (standing) { // опирается свободной рукой о стену рядом
+                for (int i = 0; i < 2; i++) {
+                    int hand = i == 0 ? AR : AL;
+                    Vec3d out = sideways.multiply(i == 0 ? 1 : -1), from = b.p[i == 0 ? SR : SL];
+                    boolean hurt = b.zone == (i == 0 ? Wound.RARM : Wound.LARM);
+                    if (!hurt && solid(world, from.add(out.multiply(0.65)))) {
+                        goal[hand] = from.add(out.multiply(0.4)).add(0, -0.05, 0);
+                        muscle[hand] = 0.22f;
+                        break;
+                    }
+                }
+            }
         }
 
         // раненая конечность слабее
+        if (standing && e.getHealth() < e.getMaxHealth() * 0.4f) { // кружится голова, ведёт из стороны в сторону
+            Vec3d sway = sideways.multiply(0.18 * Math.sin((b.age + e.getId()) * 0.17));
+            for (int i = HEAD; i <= HL; i++) goal[i] = goal[i].add(sway);
+        }
         float weak = 1 - 0.75f * b.pain;
         if (b.zone == Wound.RARM) muscle[AR] *= weak;
         if (b.zone == Wound.LARM) muscle[AL] *= weak;
@@ -322,7 +346,7 @@ public final class Skeleton {
         for (int sub = 0; sub < 3; sub++) {
             for (int i = 0; i < N; i++) {
                 Vec3d move = b.p[i].subtract(b.old[i]).multiply(0.985);
-                if (b.ground >= 0) move = move.multiply(0.92); // лежащее тело быстро успокаивается
+                if (b.ground >= 0) move = move.multiply(0.85); // лежащее тело быстро успокаивается
                 if (move.y > 0.02) move = new Vec3d(move.x, 0.02, move.z); // без подскоков
                 double fast = move.length();
                 if (fast > 0.3) move = move.multiply(0.3 / fast); // чтобы не пролетать сквозь блоки
@@ -523,6 +547,20 @@ public final class Skeleton {
                 else { goal[AL] = chest.add(forward.multiply(0.6)); muscle[AL] = 0.1f; }
                 if (b.variant == 2) kneel = 0.4;
             }
+        }
+        // переводит взгляд на рану
+        Vec3d look = switch (b.zone) {
+            case Wound.RARM -> b.p[AR];
+            case Wound.LARM -> b.p[AL];
+            case Wound.RLEG -> b.p[FR];
+            case Wound.LLEG -> b.p[FL];
+            default -> null;
+        };
+        if (look != null) goal[HEAD] = goal[HEAD].lerp(look, 0.22 * b.pain);
+        // в первый миг вскидывает свободную руку, закрываясь от стрелка
+        if (b.front && b.age < 9 && b.zone != Wound.HEAD) {
+            goal[hand] = chest.add(forward.multiply(0.55)).add(0, 0.3, 0);
+            muscle[hand] = 0.22f;
         }
         double bend = b.variant == 0 ? 0.3 * b.pain : 0.1 * b.pain;
         for (int i : new int[] {HEAD, SR, SL}) goal[i] = goal[i].add(forward.multiply(bend)).add(0, -kneel * b.pain, 0);

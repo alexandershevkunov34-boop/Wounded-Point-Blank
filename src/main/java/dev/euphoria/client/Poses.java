@@ -11,6 +11,17 @@ public final class Poses {
     private record Saved(ModelPart part, ModelTransform transform) {}
     private static final List<Saved> SAVED = new ArrayList<>();
 
+    /** Второй слой (куртка, рукава, штанины пиглинов) должен повторять тело. */
+    public static void layers(Object model) {
+        if (!(model instanceof net.minecraft.client.render.entity.model.PlayerEntityModel<?> m)) return;
+        save(m.jacket, m.rightSleeve, m.leftSleeve, m.rightPants, m.leftPants);
+        m.jacket.copyTransform(m.body);
+        m.rightSleeve.copyTransform(m.rightArm);
+        m.leftSleeve.copyTransform(m.leftArm);
+        m.rightPants.copyTransform(m.rightLeg);
+        m.leftPants.copyTransform(m.leftLeg);
+    }
+
     static void save(ModelPart... parts) {
         for (ModelPart p : parts) SAVED.add(new Saved(p, p.getTransform()));
     }

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1, "id": "pb_euphoria", "version": "0.15.0", "name": "Point Blank Euphoria",
+  "schemaVersion": 1, "id": "pb_euphoria", "version": "0.16.0", "name": "Point Blank Euphoria",
   "environment": "*",
   "entrypoints": { "main": ["dev.euphoria.Euphoria"], "client": ["dev.euphoria.client.EuphoriaClient"] },
   "mixins": ["pb_euphoria.mixins.json"],

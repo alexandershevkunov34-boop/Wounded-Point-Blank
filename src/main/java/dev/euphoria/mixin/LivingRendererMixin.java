@@ -49,6 +49,7 @@ public abstract class LivingRendererMixin<T extends LivingEntity, M extends Enti
             else if (current instanceof QuadrupedEntityModel<?>) Springs.quadruped(current, entity, tickDelta);
         }
         Ragdoll.loose(current, entity, tickDelta);
+        Poses.layers(current);
     }
 
     @Inject(method = "render(Lnet/minecraft/entity/LivingEntity;FFLnet/minecraft/client/util/math/MatrixStack;Lnet/minecraft/client/render/VertexConsumerProvider;I)V",
