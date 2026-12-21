@@ -1,5 +1,7 @@
 package dev.euphoria.client;
 
+import dev.euphoria.Downed;
+import dev.euphoria.Posture;
 import dev.euphoria.Wound;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -74,7 +76,8 @@ public class EuphoriaClient implements ClientModInitializer {
             float push = 3 + Math.min(wound.damage(), 10) * 0.6f;
             balance.vBack += wound.front() ? push : -push;
             int zone = wound.zone();
-            Skeleton.hit(wound.entityId(), zone, wound.front(), wound.damage());
+            Skeleton.hit(wound.entityId(), zone, wound.front(), wound.damage(),
+                    context.client().player != null && context.client().player.getId() == wound.shooter());
             balance.hurt(wound.damage() >= 100, zone, wound.damage() >= 100 ? 10 : wound.damage());
             boolean rightSide = zone == Wound.RARM || zone == Wound.RLEG || zone == Wound.RFRONT;
             balance.vSide += zone <= Wound.TORSO ? (float) (Math.random() - 0.5) * 3 : (rightSide ? -3 : 3);
@@ -90,6 +93,12 @@ public class EuphoriaClient implements ClientModInitializer {
             long start = old != null && old.zone() == wound.zone() && world.getTime() - old.start() < 40
                     ? world.getTime() - 4 : world.getTime();
             HITS.put(wound.entityId(), new Hit(wound.zone(), damage, start, wound.front()));
+        });
+        ClientPlayNetworking.registerGlobalReceiver(Posture.ID, (posture, context) -> {
+            if (context.client().world != null
+                    && context.client().world.getEntityById(posture.entityId()) instanceof LivingEntity e) {
+                ((Downed) e).euphoria$setDown(posture.down());
+            }
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (client.isPaused()) return;

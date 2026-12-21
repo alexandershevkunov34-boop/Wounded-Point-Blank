@@ -28,6 +28,7 @@ public class Euphoria implements ModInitializer {
     @Override
     public void onInitialize() {
         PayloadTypeRegistry.playS2C().register(Wound.ID, Wound.CODEC);
+        Holds.register();
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, base, taken, blocked) -> {
             if (blocked || !(entity instanceof MobEntity mob) || !isGunHit(source)) return;
             LivingEntity shooter = (LivingEntity) source.getAttacker();
@@ -36,6 +37,8 @@ public class Euphoria implements ModInitializer {
             double yaw = Math.toRadians(mob.bodyYaw);
             Vec3d toShooter = shooter.getPos().subtract(mob.getPos());
             boolean front = toShooter.x * -Math.sin(yaw) + toShooter.z * Math.cos(yaw) > 0;
+            if (((Downed) mob).euphoria$isDown()) zone = Wound.TORSO;
+            if (shooter instanceof ServerPlayerEntity) Holds.start(mob, shooter.getUuid());
             boolean leg = zone >= Wound.RLEG;
             Stun old = STUNS.get(mob);
             // равновесие: частые попадания накапливаются и в итоге валят с ног
@@ -59,7 +62,7 @@ public class Euphoria implements ModInitializer {
             }
             blood((ServerWorld) mob.getWorld(), point[0], 6, 0.07);
 
-            Wound wound = new Wound(mob.getId(), zone, down ? 100 : taken, front);
+            Wound wound = new Wound(mob.getId(), zone, down ? 100 : taken, front, shooter.getId());
             for (ServerPlayerEntity player : PlayerLookup.tracking(mob)) {
                 ServerPlayNetworking.send(player, wound);
             }
@@ -71,7 +74,7 @@ public class Euphoria implements ModInitializer {
             double yaw = Math.toRadians(mob.bodyYaw);
             boolean front = to.x * -Math.sin(yaw) + to.z * Math.cos(yaw) > 0;
             blood((ServerWorld) mob.getWorld(), mob.getBoundingBox().getCenter(), 10, 0.1);
-            Wound wound = new Wound(mob.getId(), Wound.TORSO, 100, front);
+            Wound wound = new Wound(mob.getId(), Wound.TORSO, 100, front, source.getAttacker().getId());
             for (ServerPlayerEntity player : PlayerLookup.tracking(mob)) {
                 ServerPlayNetworking.send(player, wound);
             }
@@ -100,7 +103,7 @@ public class Euphoria implements ModInitializer {
         if (stun.age < stun.time) mob.getNavigation().stop();
         // два коротких неровных шага назад
         boolean step = (stun.age >= 2 && stun.age <= 7) || (stun.age >= 11 && stun.age <= 15);
-        if (step && mob.isOnGround() && stun.away != Vec3d.ZERO) {
+        if (step && !Holds.driven(mob) && mob.isOnGround() && stun.away != Vec3d.ZERO) {
             double fade = stun.age <= 7 ? 1 : 0.55;
             mob.setVelocity(stun.away.x * fade, mob.getVelocity().y, stun.away.z * fade);
             mob.velocityModified = true;
