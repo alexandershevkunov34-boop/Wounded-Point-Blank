@@ -1,7 +1,8 @@
 package dev.euphoria.mixin;
 
 import dev.euphoria.client.EuphoriaClient;
-import dev.euphoria.client.Behaviour;
+import dev.euphoria.client.Skeleton;
+import dev.euphoria.client.Characters;
 import dev.euphoria.client.Marks;
 import dev.euphoria.client.Poses;
 import dev.euphoria.client.Ragdoll;
@@ -37,15 +38,15 @@ public abstract class LivingRendererMixin<T extends LivingEntity, M extends Enti
         var hit = EuphoriaClient.HITS.get(entity.getId());
         var balance = EuphoriaClient.BALANCE.get(entity.getId());
         float w = hit == null ? 0 : hit.weight(entity, tickDelta);
-        if (entity.deathTime > 0 && current instanceof BipedEntityModel<?> biped) {
-            Ragdoll.deadBiped(biped, entity, tickDelta);
-        } else if (balance != null && current instanceof BipedEntityModel<?> biped) {
-            Behaviour.apply(biped, entity, balance, tickDelta);
-        } else if (w > 0 && current instanceof QuadrupedEntityModel<?>) {
-            Poses.quadruped(model, hit.zone(), w);
+        if (entity.deathTime == 0) Characters.apply(current, entity, tickDelta);
+        if (current instanceof BipedEntityModel<?> biped && !entity.isBaby()
+                && (entity.deathTime > 0 || Skeleton.active(entity.getId()))) {
+            Skeleton.pose(biped, entity, tickDelta);
+        } else {
+            if (w > 0 && current instanceof QuadrupedEntityModel<?>) Poses.quadruped(model, hit.zone(), w);
+            if (current instanceof BipedEntityModel<?> biped) Springs.biped(biped, entity, tickDelta);
+            else if (current instanceof QuadrupedEntityModel<?>) Springs.quadruped(current, entity, tickDelta);
         }
-        if (current instanceof BipedEntityModel<?> biped) Springs.biped(biped, entity, tickDelta);
-        else if (current instanceof QuadrupedEntityModel<?>) Springs.quadruped(current, entity, tickDelta);
         Ragdoll.loose(current, entity, tickDelta);
     }
 
@@ -81,6 +82,9 @@ public abstract class LivingRendererMixin<T extends LivingEntity, M extends Enti
         Springs.tiltBack = 0;
         Springs.tiltSide = 0;
         if (!(entity instanceof MobEntity) || entity.hasVehicle() || entity.isSleeping()) return;
+        // рэгдолл сам задаёт положение тела, дополнительные наклоны ему не нужны
+        if ((Object) model instanceof BipedEntityModel<?> && !entity.isBaby()
+                && (entity.deathTime > 0 || Skeleton.active(entity.getId()))) return;
         if (entity.deathTime > 0) {
             // вместо ванильного заваливания на бок падает по направлению выстрела
             var last = EuphoriaClient.HITS.get(entity.getId());

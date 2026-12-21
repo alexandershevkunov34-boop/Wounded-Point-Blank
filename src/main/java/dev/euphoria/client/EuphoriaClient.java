@@ -74,6 +74,7 @@ public class EuphoriaClient implements ClientModInitializer {
             float push = 3 + Math.min(wound.damage(), 10) * 0.6f;
             balance.vBack += wound.front() ? push : -push;
             int zone = wound.zone();
+            Skeleton.hit(wound.entityId(), zone, wound.front(), wound.damage());
             balance.hurt(wound.damage() >= 100, zone, wound.damage() >= 100 ? 10 : wound.damage());
             boolean rightSide = zone == Wound.RARM || zone == Wound.RLEG || zone == Wound.RFRONT;
             balance.vSide += zone <= Wound.TORSO ? (float) (Math.random() - 0.5) * 3 : (rightSide ? -3 : 3);
@@ -91,8 +92,10 @@ public class EuphoriaClient implements ClientModInitializer {
             HITS.put(wound.entityId(), new Hit(wound.zone(), damage, start, wound.front()));
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (!client.isPaused()) BALANCE.values().removeIf(Balance::step);
+            if (client.isPaused()) return;
+            BALANCE.values().removeIf(Balance::step);
+            if (client.world != null) Skeleton.tickAll(client.world);
         });
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> { HITS.clear(); MARKS.clear(); BALANCE.clear(); Springs.clear(); });
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> { HITS.clear(); MARKS.clear(); BALANCE.clear(); Springs.clear(); Skeleton.clear(); });
     }
 }
