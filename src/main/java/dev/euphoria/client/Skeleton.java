@@ -33,7 +33,10 @@ public final class Skeleton {
         Vec3d origin;
         float yaw;
         float strength = 1, pain, pendingPush;
-        int limp, zone, age;
+        int limp, zone, age, retreat, stepWait;
+        int ground = -1; // сколько тиков прошло с падения, -1 — на ногах
+        boolean crawler;
+        float burst; // сколько пуль поймано за последнее время
     }
     private static final Map<Integer, Body> BODIES = new HashMap<>();
 
@@ -49,12 +52,25 @@ public final class Skeleton {
         b.owner = owner;
         b.age = 0;
         b.pain = Math.min(1, b.pain + 0.45f + power * 0.05f);
-        b.pendingPush += 0.05f + power * 0.009f;
+        b.pendingPush += 0.03f + power * 0.005f;
+        if (b.ground > 10) { // попали в лежащего или встающего: снова прижимает к земле
+            b.ground = 10;
+            b.strength = 0;
+        }
+        b.burst += 1;
+        if (b.burst >= 2) b.retreat = 16; // пошёл назад под очередью
         if (down) {
             b.strength = 0;
-            b.limp = 25;
+            b.ground = 0;
+            b.crawler = zone >= Wound.RLEG;
         } else {
             b.strength = Math.min(b.strength, 0.8f);
+        }
+        if (b.burst >= 5) { // слишком много попаданий: ноги не держат
+            b.strength = 0;
+            b.ground = 0;
+            b.crawler = true;
+            b.retreat = 0;
         }
     }
 
@@ -71,9 +87,18 @@ public final class Skeleton {
     private static boolean tick(ClientWorld world, LivingEntity e, Body b) {
         b.age++;
         boolean dead = e.deathTime > 0;
-        if (b.limp > 0) b.limp--; else b.strength += (1 - b.strength) * 0.04f;
+        int riseAt = b.crawler ? 130 : 60; // сначала лежит (и ползёт), потом медленно встаёт
+        if (b.ground >= 0) {
+            b.ground++;
+            b.strength = Poses.ease(riseAt, riseAt + 80, b.ground);
+            if (b.ground >= riseAt + 80) b.ground = -1;
+        } else {
+            b.strength += (1 - b.strength) * 0.04f;
+        }
         if (dead) b.strength = 0;
         b.pain *= 0.975f;
+        b.burst = Math.max(0, b.burst - 0.04f);
+        if (b.retreat > 0) b.retreat--;
         System.arraycopy(b.p, 0, b.shown, 0, N);
 
         Vec3d forward = forward(e.bodyYaw);
@@ -101,19 +126,27 @@ public final class Skeleton {
         Vec3d velocity = com.subtract(mid(mid(b.old[SR], b.old[SL]), mid(b.old[HR], b.old[HL])));
         Vec3d support = mid(b.foot[0], b.foot[1]);
         double off = flat(com.subtract(support)).length();
-        boolean standing = !dead && b.strength > 0.35f;
-        if (standing && off > 0.9 && b.limp == 0 && b.strength < 0.85f) { // не успел переступить и падает
+        boolean standing = !dead && b.ground < 0 && b.strength > 0.35f;
+        if (standing && off > 0.9 && b.strength < 0.85f) { // не успел переступить и падает
             b.strength = 0;
-            b.limp = 20;
+            b.ground = 0;
+            b.crawler = false;
             standing = false;
         }
-        if (standing) {
-            // переступает туда, куда его несёт
-            Vec3d capture = com.add(velocity.multiply(12));
-            Vec3d side = new Vec3d(-forward.z, 0, forward.x).multiply(1.9 / 16);
-            int i = b.age / 4 % 2;
-            Vec3d want = new Vec3d(capture.x, ground(world, capture), capture.z).add(side.multiply(i == 0 ? -1 : 1));
-            if (b.age % 4 == 0 && flat(want.subtract(b.foot[i])).length() > 0.22) b.foot[i] = want;
+        Vec3d sideways = flat(b.p[HR].subtract(b.p[HL]));
+        sideways = sideways.lengthSquared() < 0.001 ? new Vec3d(-forward.z, 0, forward.x) : sideways.normalize();
+        Vec3d retreat = forward.multiply((b.front ? -1 : 1) * 0.3 * b.retreat / 16.0);
+        if (b.stepWait > 0) b.stepWait--;
+        if (standing && b.stepWait == 0) {
+            Vec3d capture = com.add(velocity.multiply(10)).add(retreat);
+            capture = new Vec3d(capture.x, ground(world, capture), capture.z);
+            Vec3d wantRight = capture.add(sideways.multiply(0.16)), wantLeft = capture.subtract(sideways.multiply(0.16));
+            double farRight = flat(wantRight.subtract(b.foot[0])).length();
+            double farLeft = flat(wantLeft.subtract(b.foot[1])).length();
+            if (Math.max(farRight, farLeft) > 0.18) {
+                if (farRight >= farLeft) b.foot[0] = wantRight; else b.foot[1] = wantLeft;
+                b.stepWait = b.retreat > 0 ? 3 : 4;
+            }
         }
 
         // цели мышц строятся вокруг самого тела, поэтому к мобу его ничего не притягивает
@@ -121,6 +154,7 @@ public final class Skeleton {
         Vec3d center = standing && b.strength > 0.7f ? hips.lerp(feet, 0.5) : hips;
         double floor = ground(world, hips);
         Vec3d anchor = new Vec3d(center.x, floor, center.z);
+        if (standing) anchor = anchor.add(retreat);
         Vec3d shoulders = flat(b.p[SR].subtract(b.p[SL]));
         float heading = shoulders.lengthSquared() < 0.01 ? b.yaw
                 : (float) Math.toDegrees(Math.atan2(-shoulders.z, -shoulders.x));
@@ -131,9 +165,19 @@ public final class Skeleton {
             Vec3d rel = b.target[i].subtract(b.origin);
             goal[i] = anchor.add(rel.x * cos - rel.z * sin, rel.y, rel.x * sin + rel.z * cos);
         }
-        if (standing && b.pain > 0.1f) {
-            goal[FR] = new Vec3d(b.foot[0].x, goal[FR].y, b.foot[0].z);
-            goal[FL] = new Vec3d(b.foot[1].x, goal[FL].y, b.foot[1].z);
+        if (b.ground >= 0) { // встаёт плавно из лежачего положения, стопы держит под тазом
+            for (int i = 0; i < N; i++) {
+                goal[i] = new Vec3d(goal[i].x, floor + (goal[i].y - floor) * b.strength, goal[i].z);
+            }
+            b.foot[0] = new Vec3d(hips.x, floor, hips.z).add(sideways.multiply(0.14));
+            b.foot[1] = new Vec3d(hips.x, floor, hips.z).subtract(sideways.multiply(0.14));
+        }
+        if (standing) {
+            for (int i = 0; i < 2; i++) {
+                int point = i == 0 ? FR : FL;
+                double lift = flat(b.foot[i].subtract(b.p[point])).length() > 0.12 ? 0.18 : 0;
+                goal[point] = new Vec3d(b.foot[i].x, b.foot[i].y + lift, b.foot[i].z);
+            }
         }
 
         // поведение рук: сначала спастись от падения, потом зажать рану
@@ -142,7 +186,21 @@ public final class Skeleton {
         double fallSpeed = velocity.length();
         boolean lying = com.y - ground(world, hips) < 0.45;
         if (!dead) {
-            if (fallSpeed > 0.09 && !lying) {
+            if (lying && b.burst >= 2) { // добивают лежачего: закрывает голову и поджимает ноги
+                goal[AR] = b.p[HEAD].add(sideways.multiply(0.15));
+                goal[AL] = b.p[HEAD].subtract(sideways.multiply(0.15));
+                muscle[AR] = muscle[AL] = 0.2f;
+                goal[FR] = b.p[HR].lerp(chest, 0.4);
+                goal[FL] = b.p[HL].lerp(chest, 0.4);
+                muscle[FR] = muscle[FL] = 0.08f;
+            } else if (!lying && b.burst >= 2) { // пятится и размахивает руками
+                double swing = b.age * 0.9;
+                goal[AR] = b.p[SR].add(sideways.multiply(0.45)).add(forward.multiply(0.3 * Math.sin(swing)))
+                        .add(0, 0.25 * Math.cos(swing), 0);
+                goal[AL] = b.p[SL].subtract(sideways.multiply(0.45)).add(forward.multiply(0.3 * Math.sin(swing + 2)))
+                        .add(0, 0.25 * Math.cos(swing + 2), 0);
+                muscle[AR] = muscle[AL] = 0.14f;
+            } else if (fallSpeed > 0.09 && !lying) {
                 Vec3d ahead = flat(velocity).normalize().multiply(0.6);
                 goal[AR] = b.p[SR].add(ahead).add(0, -0.2, 0);
                 goal[AL] = b.p[SL].add(ahead).add(0, -0.2, 0);
@@ -160,15 +218,34 @@ public final class Skeleton {
                 if (b.zone != Wound.RARM) { goal[AR] = wound; muscle[AR] = grip; }
                 if (b.zone != Wound.LARM && b.zone != Wound.RLEG) { goal[AL] = wound; muscle[AL] = grip; }
             }
-            if (lying && b.pain > 0.15f) { // корчится: дёргает ногами
-                double t = (b.age + e.getId() * 7) * 0.45;
+            if (lying && b.burst < 2 && b.pain > 0.8f && b.ground < 40) { // корчится: дёргает ногами
+                double t = (b.age + e.getId() * 7) * 0.12;
                 for (int i = FR; i <= FL; i++) {
                     goal[i] = b.p[i == FR ? HR : HL].add(forward.multiply(0.45 + 0.25 * Math.sin(t + i * 2.1)))
                             .add(0, 0.25 * Math.sin(t * 0.63 + i), 0);
-                    muscle[i] = 0.05f * b.pain;
+                    muscle[i] = 0.015f;
                 }
             }
         }
+        // ползёт: руки по очереди тянутся вперёд и подтягивают тело
+        boolean crawling = !dead && b.crawler && b.ground >= 40 && b.ground < riseAt && b.burst < 2;
+        Vec3d crawl = flat(chest.subtract(hips));
+        crawl = crawl.lengthSquared() < 0.001 ? forward : crawl.normalize();
+        double pulling = 0;
+        if (crawling) {
+            for (int i = 0; i < 2; i++) {
+                double phase = ((b.ground + i * 12) % 24) / 24.0;
+                int hand = i == 0 ? AR : AL, shoulder = i == 0 ? SR : SL;
+                boolean reaching = phase < 0.5; // вынос руки по воздуху, потом упор и тяга
+                double ahead = reaching ? -0.1 + 1.4 * phase : 0.6 - 1.4 * (phase - 0.5);
+                Vec3d to = b.p[shoulder].add(crawl.multiply(ahead));
+                goal[hand] = new Vec3d(to.x, floor + (reaching ? 0.25 : 0.03), to.z);
+                muscle[hand] = 0.14f;
+                if (!reaching) pulling = 0.0035;
+            }
+            muscle[HR] = muscle[HL] = muscle[FR] = muscle[FL] = 0;
+        }
+
         // раненая конечность слабее
         float weak = 1 - 0.75f * b.pain;
         if (b.zone == Wound.RARM) muscle[AR] *= weak;
@@ -182,6 +259,8 @@ public final class Skeleton {
         for (int sub = 0; sub < 3; sub++) {
             for (int i = 0; i < N; i++) {
                 Vec3d move = b.p[i].subtract(b.old[i]).multiply(0.985);
+                if (b.ground >= 0) move = move.multiply(0.92); // лежащее тело быстро успокаивается
+                if (move.y > 0.02) move = new Vec3d(move.x, 0.02, move.z); // без подскоков
                 double fast = move.length();
                 if (fast > 0.3) move = move.multiply(0.3 / fast); // чтобы не пролетать сквозь блоки
                 b.old[i] = b.p[i];
@@ -189,6 +268,7 @@ public final class Skeleton {
                 Vec3d pull = goal[i].subtract(b.p[i]).multiply(muscle[i]);
                 b.p[i] = b.p[i].add(pull);
                 b.old[i] = b.old[i].add(pull.multiply(0.7)); // гасим, чтобы мышцы не дрожали
+                if (pulling > 0 && i <= HL) b.p[i] = b.p[i].add(crawl.multiply(pulling));
             }
             for (int it = 0; it < 6; it++) {
                 for (int l = 0; l < LINKS.length; l++) {
@@ -203,7 +283,8 @@ public final class Skeleton {
                 // голова не складывается в таз, конечности не проходят друг в друга
                 apart(b, HEAD, HR, 0.6);
                 apart(b, HEAD, HL, 0.6);
-                apart(b, FR, FL, 0.2);
+                keepSide(b, FR, 1);
+                keepSide(b, FL, -1);
                 apart(b, AR, HL, 0.25);
                 apart(b, AL, HR, 0.25);
                 apart(b, AR, AL, 0.15);
@@ -227,7 +308,20 @@ public final class Skeleton {
         }
         boolean rested = !dead && b.strength > 0.97f && b.pain < 0.08f
                 && b.p[HEAD].distanceTo(goal[HEAD]) < 0.2 && flat(now.subtract(e.getPos())).length() < 0.25;
-        return rested || b.age > 300 || b.p[HEAD].distanceTo(e.getPos()) > 8;
+        return rested || b.age > 400 || b.p[HEAD].distanceTo(e.getPos()) > 8;
+    }
+
+    // стопа не может перейти на чужую сторону от таза
+    private static void keepSide(Body b, int foot, int sign) {
+        Vec3d across = flat(b.p[HR].subtract(b.p[HL]));
+        if (across.lengthSquared() < 0.001) return;
+        across = across.normalize().multiply(sign);
+        double offset = b.p[foot].subtract(mid(b.p[HR], b.p[HL])).dotProduct(across);
+        if (offset < 0.12) {
+            Vec3d fix = across.multiply(0.12 - offset);
+            b.p[foot] = b.p[foot].add(fix);
+            b.old[foot] = b.old[foot].add(fix);
+        }
     }
 
     private static void apart(Body b, int a, int c, double min) {

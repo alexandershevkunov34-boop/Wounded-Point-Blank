@@ -43,7 +43,7 @@ public class Euphoria implements ModInitializer {
             Stun old = STUNS.get(mob);
             // равновесие: частые попадания накапливаются и в итоге валят с ног
             float load = taken + (old == null ? 0 : old.load * Math.max(0, 1 - old.age / 30f));
-            boolean down = (leg && taken >= 6) || load >= 12 || mob.getHealth() < mob.getMaxHealth() * 0.25f;
+            boolean down = (leg && taken >= 6) || load >= 24 || mob.getHealth() < mob.getMaxHealth() * 0.25f;
 
             if (old == null || down || !(old.down && old.age < 50)) {
                 if (leg) mob.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, down ? 160 : 120, 2, false, false));
@@ -60,6 +60,7 @@ public class Euphoria implements ModInitializer {
             if (zone == Wound.RARM || zone == Wound.LARM) {
                 mob.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS, 80, 1, false, false));
             }
+            stopKnockback(mob);
             blood((ServerWorld) mob.getWorld(), point[0], 6, 0.07);
 
             Wound wound = new Wound(mob.getId(), zone, down ? 100 : taken, front, shooter.getId());
@@ -100,6 +101,7 @@ public class Euphoria implements ModInitializer {
     private static boolean tick(MobEntity mob, Stun stun) {
         if (!mob.isAlive() || mob.isRemoved()) return true;
         stun.age++;
+        if (stun.age <= 3) stopKnockback(mob); // на случай отбрасывания от самого оружия
         if (stun.age < stun.time) mob.getNavigation().stop();
         // два коротких неровных шага назад
         boolean step = (stun.age >= 2 && stun.age <= 7) || (stun.age >= 11 && stun.age <= 15);
@@ -115,6 +117,12 @@ public class Euphoria implements ModInitializer {
         }
         if (stun.age % 9 == 0) blood((ServerWorld) mob.getWorld(), mob.getPos().add(stun.offset), 1, 0.01);
         return stun.age >= Math.max(70, stun.time + 1);
+    }
+
+    // пуля не должна подбрасывать и отшвыривать моба
+    private static void stopKnockback(MobEntity mob) {
+        mob.setVelocity(0, Math.min(mob.getVelocity().y, 0), 0);
+        mob.velocityModified = true;
     }
 
     private static void blood(ServerWorld world, Vec3d at, int count, double speed) {
