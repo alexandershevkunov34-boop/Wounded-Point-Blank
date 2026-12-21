@@ -12,13 +12,13 @@ public final class Poses {
     private record Saved(ModelPart part, ModelTransform transform) {}
     private static final List<Saved> SAVED = new ArrayList<>();
 
-    private static void save(ModelPart... parts) {
+    static void save(ModelPart... parts) {
         for (ModelPart p : parts) SAVED.add(new Saved(p, p.getTransform()));
     }
 
     // модели общие для всех мобов одного вида, поэтому после отрисовки всё возвращаем
     public static void restore() {
-        for (Saved s : SAVED) s.part.setTransform(s.transform);
+        for (int i = SAVED.size() - 1; i >= 0; i--) SAVED.get(i).part.setTransform(SAVED.get(i).transform);
         SAVED.clear();
     }
 
@@ -27,7 +27,7 @@ public final class Poses {
         return t * t * (3 - 2 * t);
     }
 
-    public static void biped(BipedEntityModel<?> m, int zone, float w, float age) {
+    public static void biped(BipedEntityModel<?> m, int zone, float w, float age, boolean down) {
         save(m.head, m.hat, m.body, m.rightArm, m.leftArm, m.rightLeg, m.leftLeg);
         // фаза 1: резкий рывок от удара; фаза 2: руки с задержкой тянутся к ране
         float jerk = MathHelper.sin(MathHelper.PI * MathHelper.clamp(age / 7f, 0, 1));
@@ -76,6 +76,14 @@ public final class Poses {
                 leg.pitch = MathHelper.lerp(grab, leg.pitch, -0.35f) + 0.7f * jerk + shake;
                 leg.roll += 0.12f * s * grab;
             }
+        }
+        // корчится, пока лежит
+        if (age > 14 && age < 50 && down) {
+            float t = age * 0.35f;
+            m.rightLeg.pitch += 0.45f * MathHelper.sin(t);
+            m.leftLeg.pitch += 0.45f * MathHelper.sin(t + 2.2f);
+            m.head.yaw += 0.4f * MathHelper.sin(t * 0.7f);
+            m.body.yaw += 0.12f * MathHelper.sin(t * 0.5f);
         }
         m.rightArm.pivotY += 0.4f * breath;
         m.leftArm.pivotY += 0.4f * breath;

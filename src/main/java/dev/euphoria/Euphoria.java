@@ -13,6 +13,8 @@ import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.ai.NoPenaltyTargeting;
+import net.minecraft.entity.passive.PassiveEntity;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
@@ -35,9 +37,11 @@ public class Euphoria implements ModInitializer {
             Vec3d toShooter = shooter.getPos().subtract(mob.getPos());
             boolean front = toShooter.x * -Math.sin(yaw) + toShooter.z * Math.cos(yaw) > 0;
             boolean leg = zone >= Wound.RLEG;
-            boolean down = leg && taken >= 6;
-
             Stun old = STUNS.get(mob);
+            // равновесие: частые попадания накапливаются и в итоге валят с ног
+            float load = taken + (old == null ? 0 : old.load * Math.max(0, 1 - old.age / 30f));
+            boolean down = (leg && taken >= 6) || load >= 12 || mob.getHealth() < mob.getMaxHealth() * 0.25f;
+
             if (old == null || down || !(old.down && old.age < 50)) {
                 if (leg) mob.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, down ? 160 : 120, 2, false, false));
                 int time = down ? 75 : 35;
@@ -45,15 +49,17 @@ public class Euphoria implements ModInitializer {
                 if (down) mob.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS, time, 4, false, false));
                 Vec3d away = new Vec3d(-toShooter.x, 0, -toShooter.z).normalize();
                 // при ранении в ногу стоит на месте, иначе чаще пятится
-                boolean back = !leg && mob.getRandom().nextFloat() < 0.7f;
-                STUNS.put(mob, new Stun(back ? away : Vec3d.ZERO, point[0].subtract(mob.getPos()), time, down));
+                boolean back = !leg && !down;
+                double force = Math.min(0.17, 0.06 + taken * 0.012);
+                STUNS.put(mob, new Stun(back ? away.multiply(force) : Vec3d.ZERO, point[0].subtract(mob.getPos()),
+                        time, down, load, shooter.getPos()));
             }
             if (zone == Wound.RARM || zone == Wound.LARM) {
                 mob.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS, 80, 1, false, false));
             }
             blood((ServerWorld) mob.getWorld(), point[0], 6, 0.07);
 
-            Wound wound = new Wound(mob.getId(), zone, taken, front);
+            Wound wound = new Wound(mob.getId(), zone, down ? 100 : taken, front);
             for (ServerPlayerEntity player : PlayerLookup.tracking(mob)) {
                 ServerPlayNetworking.send(player, wound);
             }
@@ -66,8 +72,11 @@ public class Euphoria implements ModInitializer {
         final Vec3d away, offset;
         final int time;
         final boolean down;
+        final float load;
+        final Vec3d threat;
         int age;
-        Stun(Vec3d away, Vec3d offset, int time, boolean down) {
+        Stun(Vec3d away, Vec3d offset, int time, boolean down, float load, Vec3d threat) {
+            this.load = load; this.threat = threat;
             this.away = away; this.offset = offset; this.time = time; this.down = down;
         }
     }
@@ -80,12 +89,17 @@ public class Euphoria implements ModInitializer {
         // два коротких неровных шага назад
         boolean step = (stun.age >= 2 && stun.age <= 7) || (stun.age >= 11 && stun.age <= 15);
         if (step && mob.isOnGround() && stun.away != Vec3d.ZERO) {
-            double speed = stun.age <= 7 ? 0.11 : 0.07;
-            mob.setVelocity(stun.away.x * speed, mob.getVelocity().y, stun.away.z * speed);
+            double fade = stun.age <= 7 ? 1 : 0.55;
+            mob.setVelocity(stun.away.x * fade, mob.getVelocity().y, stun.away.z * fade);
             mob.velocityModified = true;
         }
+        // мирные жители и животные после шока убегают от стрелка
+        if (stun.age == stun.time && mob instanceof PassiveEntity passive) {
+            Vec3d to = NoPenaltyTargeting.findFrom(passive, 12, 6, stun.threat);
+            if (to != null) passive.getNavigation().startMovingTo(to.x, to.y, to.z, 1.35);
+        }
         if (stun.age % 9 == 0) blood((ServerWorld) mob.getWorld(), mob.getPos().add(stun.offset), 1, 0.01);
-        return stun.age >= 70;
+        return stun.age >= Math.max(70, stun.time + 1);
     }
 
     private static void blood(ServerWorld world, Vec3d at, int count, double speed) {
