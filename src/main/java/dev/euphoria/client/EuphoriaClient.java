@@ -25,18 +25,35 @@ public class EuphoriaClient implements ClientModInitializer {
     public record Mark(int zone, boolean front, float dx, float dy, long start) {}
     public static final Map<Integer, List<Mark>> MARKS = new HashMap<>();
 
-    /** Тело как маятник: толчки складываются, пружина мышц возвращает равновесие. */
+    /** Тело как перевёрнутый маятник: тяжесть валит, мышцы держат. Градусы. */
     public static final class Balance {
         float back, side, prevBack, prevSide, vBack, vSide;
+        float strength = 1, pain;
+        int limp, zone;
         public float back(float t) { return prevBack + (back - prevBack) * t; }
         public float side(float t) { return prevSide + (side - prevSide) * t; }
+        void hurt(boolean down, int zone, float damage) {
+            this.zone = zone;
+            pain = Math.min(1.5f, pain + 0.5f + Math.min(damage, 10) * 0.05f);
+            strength = down ? 0 : Math.min(strength, 0.75f);
+            if (down) {
+                limp = 30;
+                vBack += vBack >= 0 ? 4 : -4;
+            }
+        }
         boolean step() {
             prevBack = back; prevSide = side;
-            vBack += -0.12f * back - 0.28f * vBack;
-            vSide += -0.12f * side - 0.28f * vSide;
-            back = Math.max(-35, Math.min(35, back + vBack));
-            side = Math.max(-25, Math.min(25, side + vSide));
-            return Math.abs(back) + Math.abs(vBack) + Math.abs(side) + Math.abs(vSide) < 0.05f;
+            if (limp > 0) limp--; else strength += (1 - strength) * 0.045f;
+            pain *= 0.975f;
+            vBack += 3.2f * (float) Math.sin(Math.toRadians(back)) - 0.12f * strength * back - 0.22f * vBack;
+            vSide += 3.2f * (float) Math.sin(Math.toRadians(side)) - 0.12f * strength * side - 0.22f * vSide;
+            back += vBack;
+            side = Math.max(-35, Math.min(35, side + vSide));
+            if (Math.abs(back) > 85) { // удар о землю
+                back = Math.copySign(85, back);
+                vBack *= -0.25f;
+            }
+            return strength > 0.98f && pain < 0.03f && Math.abs(back) + Math.abs(vBack) + Math.abs(side) < 0.3f;
         }
     }
     public static final Map<Integer, Balance> BALANCE = new HashMap<>();
@@ -57,6 +74,7 @@ public class EuphoriaClient implements ClientModInitializer {
             float push = 3 + Math.min(wound.damage(), 10) * 0.6f;
             balance.vBack += wound.front() ? push : -push;
             int zone = wound.zone();
+            balance.hurt(wound.damage() >= 100, zone, wound.damage() >= 100 ? 10 : wound.damage());
             boolean rightSide = zone == Wound.RARM || zone == Wound.RLEG || zone == Wound.RFRONT;
             balance.vSide += zone <= Wound.TORSO ? (float) (Math.random() - 0.5) * 3 : (rightSide ? -3 : 3);
             HITS.values().removeIf(h -> world.getTime() - h.start() > DURATION);

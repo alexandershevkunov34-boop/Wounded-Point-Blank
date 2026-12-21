@@ -1,7 +1,7 @@
 package dev.euphoria.mixin;
 
 import dev.euphoria.client.EuphoriaClient;
-import dev.euphoria.client.Gait;
+import dev.euphoria.client.Behaviour;
 import dev.euphoria.client.Marks;
 import dev.euphoria.client.Poses;
 import dev.euphoria.client.Ragdoll;
@@ -34,17 +34,18 @@ public abstract class LivingRendererMixin<T extends LivingEntity, M extends Enti
                                VertexConsumerProvider consumers, int light, CallbackInfo ci) {
         if (!(entity instanceof MobEntity)) return;
         Object current = model;
-        if (current instanceof BipedEntityModel<?> biped) Gait.biped(biped, entity, tickDelta);
         var hit = EuphoriaClient.HITS.get(entity.getId());
+        var balance = EuphoriaClient.BALANCE.get(entity.getId());
         float w = hit == null ? 0 : hit.weight(entity, tickDelta);
         if (entity.deathTime > 0 && current instanceof BipedEntityModel<?> biped) {
             Ragdoll.deadBiped(biped, entity, tickDelta);
-        } else if (w > 0 && current instanceof BipedEntityModel<?> biped) {
-            Poses.biped(biped, hit.zone(), w, hit.age(entity, tickDelta), hit.damage() >= 100);
+        } else if (balance != null && current instanceof BipedEntityModel<?> biped) {
+            Behaviour.apply(biped, entity, balance, tickDelta);
         } else if (w > 0 && current instanceof QuadrupedEntityModel<?>) {
             Poses.quadruped(model, hit.zone(), w);
         }
         if (current instanceof BipedEntityModel<?> biped) Springs.biped(biped, entity, tickDelta);
+        else if (current instanceof QuadrupedEntityModel<?>) Springs.quadruped(current, entity, tickDelta);
         Ragdoll.loose(current, entity, tickDelta);
     }
 
@@ -77,43 +78,25 @@ public abstract class LivingRendererMixin<T extends LivingEntity, M extends Enti
     @Inject(method = "setupTransforms", at = @At("TAIL"))
     private void euphoria$body(T entity, MatrixStack matrices, float progress, float bodyYaw,
                                float tickDelta, float scale, CallbackInfo ci) {
+        Springs.tiltBack = 0;
+        Springs.tiltSide = 0;
         if (!(entity instanceof MobEntity) || entity.hasVehicle() || entity.isSleeping()) return;
         if (entity.deathTime > 0) {
             // вместо ванильного заваливания на бок падает по направлению выстрела
             var last = EuphoriaClient.HITS.get(entity.getId());
             float k = Ragdoll.fall(entity, tickDelta);
             matrices.translate(0, 0.15f * k, 0);
+            Springs.tiltBack = (last != null && !last.front() ? -1.5f : 1.5f) * k;
             matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees((last != null && !last.front() ? -86 : 86) * k));
             return;
         }
-        // вес при ходьбе: наклон вперёд, перенос веса, крен в повороте
-        float speed = Math.min(1, entity.limbAnimator.getSpeed(tickDelta));
-        float phase = entity.limbAnimator.getPos(tickDelta) * 0.6662f;
-        float turn = MathHelper.clamp(MathHelper.wrapDegrees(entity.bodyYaw - entity.prevBodyYaw), -10, 10);
-        float back = -9 * speed * speed, side = 2.5f * MathHelper.sin(phase) * speed + 0.6f * turn * speed;
-        float down = 0;
-
+        // родная анимация моба не меняется, тело наклоняет только физика равновесия
         var balance = EuphoriaClient.BALANCE.get(entity.getId());
-        if (balance != null) {
-            back += balance.back(tickDelta);
-            side += balance.side(tickDelta);
-        }
-        var hit = EuphoriaClient.HITS.get(entity.getId());
-        if (hit != null && hit.damage() >= 100) {
-            float age = hit.age(entity, tickDelta);
-            float fall = Math.min(age / 12f, 1);
-            down = fall * fall * (1 - Poses.ease(45, 75, age));
-            float bounce = age > 12 && age < 19 ? MathHelper.sin(MathHelper.PI * (age - 12) / 7) : 0;
-            back = MathHelper.lerp(down, back, -82) + 7 * bounce;
-            side += 6 * down * MathHelper.sin(age * 0.2f);
-        }
-        if (down <= 0) {
-            float[] lean = Springs.lean(entity, tickDelta, back, side);
-            back = lean[0];
-            side = lean[1];
-        }
-        float bob = 0.05f * speed * Math.abs(MathHelper.cos(phase));
-        matrices.translate(0, bob + 0.15f * down, 0);
+        if (balance == null) return;
+        float back = balance.back(tickDelta), side = balance.side(tickDelta);
+        Springs.tiltBack = back * MathHelper.RADIANS_PER_DEGREE;
+        Springs.tiltSide = side * MathHelper.RADIANS_PER_DEGREE;
+        matrices.translate(0, 0.15f * Math.abs(back) / 85f, 0);
         matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(back));
         matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(side));
     }
