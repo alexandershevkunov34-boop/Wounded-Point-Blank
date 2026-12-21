@@ -1,6 +1,13 @@
 package dev.euphoria;
 
 import net.fabricmc.api.ModInitializer;
+import java.util.HashMap;
+import java.util.Map;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.particle.DustParticleEffect;
+import net.minecraft.server.world.ServerWorld;
+import org.joml.Vector3f;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
@@ -21,20 +28,69 @@ public class Euphoria implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(Wound.ID, Wound.CODEC);
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, base, taken, blocked) -> {
             if (blocked || !(entity instanceof MobEntity mob) || !isGunHit(source)) return;
-            int zone = findZone(mob, (LivingEntity) source.getAttacker());
-            if (zone >= Wound.RLEG) {
-                int power = taken >= 6 ? 6 : 2; // сильное попадание в ногу валит с ног
-                mob.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, 60, power, false, false));
-                mob.getNavigation().stop();
-                if (power == 6) mob.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS, 60, 4, false, false));
-            } else if (zone == Wound.RARM || zone == Wound.LARM) {
+            LivingEntity shooter = (LivingEntity) source.getAttacker();
+            Vec3d[] point = new Vec3d[1];
+            int zone = findZone(mob, shooter, point);
+            double yaw = Math.toRadians(mob.bodyYaw);
+            Vec3d toShooter = shooter.getPos().subtract(mob.getPos());
+            boolean front = toShooter.x * -Math.sin(yaw) + toShooter.z * Math.cos(yaw) > 0;
+            boolean leg = zone >= Wound.RLEG;
+            boolean down = leg && taken >= 6;
+
+            Stun old = STUNS.get(mob);
+            if (old == null || down || !(old.down && old.age < 50)) {
+                if (leg) mob.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, down ? 160 : 120, 2, false, false));
+                int time = down ? 75 : 35;
+                mob.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, time, 6, false, false));
+                if (down) mob.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS, time, 4, false, false));
+                Vec3d away = new Vec3d(-toShooter.x, 0, -toShooter.z).normalize();
+                // при ранении в ногу стоит на месте, иначе чаще пятится
+                boolean back = !leg && mob.getRandom().nextFloat() < 0.7f;
+                STUNS.put(mob, new Stun(back ? away : Vec3d.ZERO, point[0].subtract(mob.getPos()), time, down));
+            }
+            if (zone == Wound.RARM || zone == Wound.LARM) {
                 mob.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS, 80, 1, false, false));
             }
-            Wound wound = new Wound(mob.getId(), zone, taken);
+            blood((ServerWorld) mob.getWorld(), point[0], 6, 0.07);
+
+            Wound wound = new Wound(mob.getId(), zone, taken, front);
             for (ServerPlayerEntity player : PlayerLookup.tracking(mob)) {
                 ServerPlayNetworking.send(player, wound);
             }
         });
+        ServerTickEvents.END_SERVER_TICK.register(server -> STUNS.entrySet().removeIf(e -> tick(e.getKey(), e.getValue())));
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> STUNS.clear());
+    }
+
+    private static final class Stun {
+        final Vec3d away, offset;
+        final int time;
+        final boolean down;
+        int age;
+        Stun(Vec3d away, Vec3d offset, int time, boolean down) {
+            this.away = away; this.offset = offset; this.time = time; this.down = down;
+        }
+    }
+    private static final Map<MobEntity, Stun> STUNS = new HashMap<>();
+
+    private static boolean tick(MobEntity mob, Stun stun) {
+        if (!mob.isAlive() || mob.isRemoved()) return true;
+        stun.age++;
+        if (stun.age < stun.time) mob.getNavigation().stop();
+        // два коротких неровных шага назад
+        boolean step = (stun.age >= 2 && stun.age <= 7) || (stun.age >= 11 && stun.age <= 15);
+        if (step && mob.isOnGround() && stun.away != Vec3d.ZERO) {
+            double speed = stun.age <= 7 ? 0.11 : 0.07;
+            mob.setVelocity(stun.away.x * speed, mob.getVelocity().y, stun.away.z * speed);
+            mob.velocityModified = true;
+        }
+        if (stun.age % 9 == 0) blood((ServerWorld) mob.getWorld(), mob.getPos().add(stun.offset), 1, 0.01);
+        return stun.age >= 70;
+    }
+
+    private static void blood(ServerWorld world, Vec3d at, int count, double speed) {
+        world.spawnParticles(new DustParticleEffect(new Vector3f(0.45f, 0.0f, 0.0f), 0.8f),
+                at.x, at.y, at.z, count, 0.05, 0.05, 0.05, speed);
     }
 
     private static boolean isGunHit(DamageSource source) {
@@ -43,11 +99,12 @@ public class Euphoria implements ModInitializer {
     }
 
     // Точка попадания восстанавливается по линии взгляда стрелка
-    private static int findZone(MobEntity mob, LivingEntity shooter) {
+    private static int findZone(MobEntity mob, LivingEntity shooter, Vec3d[] out) {
         Vec3d from = shooter.getEyePos();
         Vec3d to = from.add(shooter.getRotationVec(1f).multiply(256));
         Vec3d hit = mob.getBoundingBox().expand(0.3).raycast(from, to).orElse(mob.getBoundingBox().getCenter());
 
+        out[0] = hit;
         double yaw = Math.toRadians(mob.bodyYaw);
         Vec3d offset = hit.subtract(mob.getPos());
         double side = offset.x * -Math.cos(yaw) + offset.z * -Math.sin(yaw);   // > 0: правый бок

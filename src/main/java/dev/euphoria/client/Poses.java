@@ -22,36 +22,69 @@ public final class Poses {
         SAVED.clear();
     }
 
+    public static float ease(float from, float to, float age) {
+        float t = MathHelper.clamp((age - from) / (to - from), 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
     public static void biped(BipedEntityModel<?> m, int zone, float w, float age) {
-        float shake = 0.12f * w * MathHelper.sin(age * 1.3f) * (float) Math.exp(-age / 30f);
         save(m.head, m.hat, m.body, m.rightArm, m.leftArm, m.rightLeg, m.leftLeg);
+        // фаза 1: резкий рывок от удара; фаза 2: руки с задержкой тянутся к ране
+        float jerk = MathHelper.sin(MathHelper.PI * MathHelper.clamp(age / 7f, 0, 1));
+        float out = w >= 1 || age < 20 ? 1 : w;
+        float grab = ease(3, 12, age) * out;
+        float breath = MathHelper.sin(age * 0.3f) * grab;
+        float shake = 0.1f * grab * MathHelper.sin(age * 1.3f) * (float) Math.exp(-age / 30f);
         switch (zone) {
             case Wound.HEAD -> {
-                aim(m.rightArm, -2, -3, -4, w);
-                aim(m.leftArm, 2, -3, -4, w);
-                m.head.pitch = MathHelper.lerp(w, m.head.pitch, 0.5f);
+                look(m, 0, 0.55f, grab);
+                m.head.pitch -= 0.8f * jerk;
+                aim(m.rightArm, -2, -3, -4, grab);
+                aim(m.leftArm, 2, -3, -4, ease(6, 16, age) * out);
+                m.head.roll += shake;
             }
             case Wound.TORSO -> {
-                aim(m.rightArm, -1, 8, -3, w);
-                aim(m.leftArm, 1, 7, -3, w);
-                m.head.pitch = MathHelper.lerp(w, m.head.pitch, 0.35f);
+                crouch(m, 0.6f * grab);
+                look(m, 0, 0.5f, grab);
+                aim(m.rightArm, -1, 9, -3, grab);
+                aim(m.leftArm, 1, 8, -3, ease(5, 15, age) * out);
+                m.rightArm.roll += 1.3f * jerk;
+                m.leftArm.roll -= 1.3f * jerk;
+                m.head.pitch += 0.06f * breath;
             }
-            case Wound.RARM -> { limp(m.rightArm, 0.1f, w); aim(m.leftArm, -5, 6, -2, w); }
-            case Wound.LARM -> { limp(m.leftArm, -0.1f, w); aim(m.rightArm, 5, 6, -2, w); }
+            case Wound.RARM, Wound.LARM -> {
+                boolean right = zone == Wound.RARM;
+                float s = right ? 1 : -1;
+                ModelPart hurt = right ? m.rightArm : m.leftArm;
+                ModelPart other = right ? m.leftArm : m.rightArm;
+                limp(hurt, 0.12f * s, grab);
+                hurt.pitch += 1.3f * jerk + shake;
+                hurt.pivotZ += 1.5f * jerk;
+                m.body.yaw += 0.3f * s * jerk;
+                aim(other, -5 * s, 6, -2, grab);
+                look(m, 0.7f * s, 0.4f, grab);
+            }
             default -> {
                 boolean right = zone == Wound.RLEG;
-                crouch(m, w);
-                aim(right ? m.rightArm : m.leftArm, right ? -2 : 2, 14, -1, w);
+                float s = right ? 1 : -1;
+                crouch(m, grab);
+                look(m, 0.35f * s, 0.6f, grab);
+                aim(right ? m.rightArm : m.leftArm, -2 * s, 14, -1, grab);
+                ModelPart free = right ? m.leftArm : m.rightArm; // балансирует свободной рукой
+                free.roll -= s * (0.9f + 0.15f * breath) * grab;
                 ModelPart leg = right ? m.rightLeg : m.leftLeg;
-                leg.pitch = MathHelper.lerp(w, leg.pitch, -0.35f);
+                leg.pitch = MathHelper.lerp(grab, leg.pitch, -0.35f) + 0.7f * jerk + shake;
+                leg.roll += 0.12f * s * grab;
             }
         }
-        if (zone == Wound.RARM) m.rightArm.pitch += shake;
-        else if (zone == Wound.LARM) m.leftArm.pitch += shake;
-        else if (zone == Wound.RLEG) m.rightLeg.pitch += shake;
-        else if (zone == Wound.LLEG) m.leftLeg.pitch += shake;
-        else m.head.roll += shake;
+        m.rightArm.pivotY += 0.4f * breath;
+        m.leftArm.pivotY += 0.4f * breath;
         m.hat.copyTransform(m.head);
+    }
+
+    private static void look(BipedEntityModel<?> m, float yaw, float pitch, float w) {
+        m.head.yaw = MathHelper.lerp(w, m.head.yaw, yaw);
+        m.head.pitch = MathHelper.lerp(w, m.head.pitch, pitch);
     }
 
     public static void quadruped(Object model, int zone, float w) {
