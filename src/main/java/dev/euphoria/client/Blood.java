@@ -52,14 +52,13 @@ public final class Blood {
     public static void clear() { DROPS.clear(); SPLATS.clear(); SOURCES.clear(); }
 
     /** Новое ранение. Возвращает true, если задета артерия. */
-    public static boolean hit(ClientWorld world, int entity, int zone, boolean front, float damage) {
+    public static boolean hit(ClientWorld world, int entity, int zone, boolean front, float damage, boolean artery) {
         var random = ThreadLocalRandom.current();
         Source s = new Source();
         s.entity = entity;
         s.zone = zone;
         s.front = front;
-        float chance = zone == Wound.HEAD ? 0.6f : zone >= Wound.RARM ? 0.25f : 0.12f;
-        s.artery = random.nextFloat() < chance + (damage >= 7 ? 0.2f : 0);
+        s.artery = artery; // решает сервер по месту попадания
         SOURCES.add(s);
         if (SOURCES.size() > 40) SOURCES.remove(0);
         if (world.getEntityById(entity) instanceof LivingEntity e) {
@@ -159,7 +158,7 @@ public final class Blood {
         double ox = d.px + d.vx * before, oy = d.py + d.vy * before, oz = d.pz + d.vz * before;
         Splat s = new Splat();
         double speed = Math.sqrt(d.vx * d.vx + d.vy * d.vy + d.vz * d.vz);
-        s.size = (float) Math.min(0.55, Math.max(0.06, d.size * (3.2 + r.nextDouble() * 2) * (0.8 + speed * 2.5)));
+        s.size = (float) Math.min(0.75, Math.max(0.12, d.size * (4.5 + r.nextDouble() * 3) * (0.8 + speed * 2.5)));
         s.variant = r.nextInt(3);
         s.rot = r.nextFloat() * 6.28f;
         BlockPos pos = BlockPos.ofFloored(sx, sy, sz);
@@ -226,7 +225,7 @@ public final class Blood {
         else { u = new double[] {cos, sin, 0}; w = new double[] {-sin, cos, 0}; n = new double[] {0, 0, s.sign}; }
         // кровь темнеет и подсыхает, потом бледнеет
         float dry = Math.min(1, s.age / 900f), fade = s.age > 2000 ? 1 - (s.age - 2000) / 400f : 1;
-        int red = (int) (235 - 120 * dry), green = (int) (60 - 45 * dry), alpha = (int) (250 * fade);
+        int red = (int) (255 - 120 * dry), green = red, alpha = (int) (250 * fade);
         int light = WorldRenderer.getLightmapCoordinates(world,
                 BlockPos.ofFloored(s.x + n[0] * 0.3, s.y + n[1] * 0.3, s.z + n[2] * 0.3));
         double[][] corner = {{-1, -1, 0, 0}, {1, -1, 1, 0}, {1, 1, 1, 1}, {-1, 1, 0, 1}};
@@ -241,7 +240,7 @@ public final class Blood {
         double x = d.x + d.vx * dt, y = d.y + d.vy * dt, z = d.z + d.vz * dt;
         double speed = speed(d);
         double[] dir = {d.vx / speed, d.vy / speed, d.vz / speed};
-        double length = Math.min(0.6, Math.max(0.06, speed * 2.4));
+        double length = Math.min(0.5, Math.max(0.08, speed * 2.0));
         double[] view = {x - cam.x, y - cam.y, z - cam.z};
         double vl = Math.sqrt(view[0] * view[0] + view[1] * view[1] + view[2] * view[2]);
         double sx = dir[1] * view[2] - dir[2] * view[1], sy = dir[2] * view[0] - dir[0] * view[2],
@@ -253,23 +252,23 @@ public final class Blood {
         double tx = x - dir[0] * length, ty = y - dir[1] * length, tz = z - dir[2] * length;
         int light = WorldRenderer.getLightmapCoordinates(world, BlockPos.ofFloored(x, y, z));
         double[] n = {0, 1, 0};
-        vertex(c, e, cam, x - sx, y - sy, z - sz, 0, 0, 215, 35, 35, 235, light, n);
-        vertex(c, e, cam, x + sx, y + sy, z + sz, 1, 0, 215, 35, 35, 235, light, n);
-        vertex(c, e, cam, tx + sx, ty + sy, tz + sz, 1, 1, 215, 35, 35, 235, light, n);
-        vertex(c, e, cam, tx - sx, ty - sy, tz - sz, 0, 1, 215, 35, 35, 235, light, n);
+        vertex(c, e, cam, x - sx, y - sy, z - sz, 0, 0, 255, 255, 255, 240, light, n);
+        vertex(c, e, cam, x + sx, y + sy, z + sz, 1, 0, 255, 255, 255, 240, light, n);
+        vertex(c, e, cam, tx + sx, ty + sy, tz + sz, 1, 1, 255, 255, 255, 240, light, n);
+        vertex(c, e, cam, tx - sx, ty - sy, tz - sz, 0, 1, 255, 255, 255, 240, light, n);
     }
 
     private static void billboard(VertexConsumer c, MatrixStack.Entry e, Vec3d cam, ClientWorld world, Drop d,
                                   float dt, Vector3f right, Vector3f up, float alpha) {
         double x = d.x + d.vx * dt, y = d.y + d.vy * dt, z = d.z + d.vz * dt;
-        double h = d.size * (d.mist ? 1.4 + (d.age + dt) / d.life * 2.2 : 0.5);
+        double h = d.size * (d.mist ? 1.8 + (d.age + dt) / d.life * 2.0 : 0.7);
         int light = WorldRenderer.getLightmapCoordinates(world, BlockPos.ofFloored(x, y, z));
-        int a = (int) (235 * Math.max(0, alpha)), red = 215;
+        int a = (int) (240 * Math.max(0, alpha)), red = 255;
         double[] n = {0, 1, 0};
         double[][] corner = {{-1, -1, 0, 1}, {1, -1, 1, 1}, {1, 1, 1, 0}, {-1, 1, 0, 0}};
         for (double[] k : corner) {
             vertex(c, e, cam, x + (right.x * k[0] + up.x * k[1]) * h, y + (right.y * k[0] + up.y * k[1]) * h,
-                    z + (right.z * k[0] + up.z * k[1]) * h, (float) k[2], (float) k[3], red, 40, 40, a, light, n);
+                    z + (right.z * k[0] + up.z * k[1]) * h, (float) k[2], (float) k[3], red, 255, 255, a, light, n);
         }
     }
 

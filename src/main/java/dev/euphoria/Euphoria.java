@@ -29,10 +29,24 @@ public class Euphoria implements ModInitializer {
     @Override
     public void onInitialize() {
         PayloadTypeRegistry.playS2C().register(Wound.ID, Wound.CODEC);
+        Config.load();
         Holds.register();
+        ServerTickEvents.END_SERVER_TICK.register(server -> BLEEDS.entrySet().removeIf(entry -> {
+            MobEntity mob = entry.getKey();
+            if (!mob.isAlive() || mob.isRemoved()) return true;
+            int left = entry.getValue() - 1;
+            entry.setValue(left);
+            if (left % 10 == 0) { // кровотечение отнимает здоровье
+                float health = mob.getHealth() - Config.bleedPerSecond * 0.5f;
+                if (health <= 0.5f) mob.damage(mob.getWorld().getDamageSources().generic(), 100f);
+                else mob.setHealth(health);
+            }
+            return left <= 0;
+        }));
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, base, taken, blocked) -> {
             if (blocked || !(entity instanceof MobEntity mob) || !isGunHit(source)) return;
             LivingEntity shooter = (LivingEntity) source.getAttacker();
+            float strong = taken / Config.damageMultiplier; // сила попадания без учёта ослабления урона
             Vec3d[] point = new Vec3d[1];
             int zone = findZone(mob, shooter, point);
             double yaw = Math.toRadians(mob.bodyYaw);
@@ -43,8 +57,8 @@ public class Euphoria implements ModInitializer {
             boolean leg = zone >= Wound.RLEG;
             Stun old = STUNS.get(mob);
             // равновесие: частые попадания накапливаются и в итоге валят с ног
-            float load = taken + (old == null ? 0 : old.load * Math.max(0, 1 - old.age / 30f));
-            boolean down = (leg && taken >= 6) || load >= 24 || mob.getHealth() < mob.getMaxHealth() * 0.25f;
+            float load = strong + (old == null ? 0 : old.load * Math.max(0, 1 - old.age / 30f));
+            boolean down = (leg && strong >= 6) || load >= 24 || mob.getHealth() < mob.getMaxHealth() * 0.25f;
 
             if (old == null || down || !(old.down && old.age < 50)) {
                 if (leg) mob.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, down ? 160 : 120, 2, false, false));
@@ -54,7 +68,7 @@ public class Euphoria implements ModInitializer {
                 Vec3d away = new Vec3d(-toShooter.x, 0, -toShooter.z).normalize();
                 // при ранении в ногу стоит на месте, иначе чаще пятится
                 boolean back = !leg && !down;
-                double force = Math.min(0.17, 0.06 + taken * 0.012);
+                double force = Math.min(0.17, 0.06 + strong * 0.012);
                 STUNS.put(mob, new Stun(back ? away.multiply(force) : Vec3d.ZERO, point[0].subtract(mob.getPos()),
                         time, down, load, shooter.getPos()));
             }
@@ -63,7 +77,9 @@ public class Euphoria implements ModInitializer {
             }
             stopKnockback(mob);
 
-            Wound wound = new Wound(mob.getId(), zone, down ? 100 : taken, front, shooter.getId(), pack(mob, point[0]));
+            int packed = pack(mob, point[0]);
+            if ((packed >> 16 & 1) == 1 && Config.bleedPerSecond > 0) BLEEDS.put(mob, Config.bleedSeconds * 20);
+            Wound wound = new Wound(mob.getId(), zone, down ? 100 : strong, front, shooter.getId(), packed);
             for (ServerPlayerEntity player : PlayerLookup.tracking(mob)) {
                 ServerPlayNetworking.send(player, wound);
             }
@@ -171,22 +187,40 @@ public class Euphoria implements ModInitializer {
     }
 
     // место раны внутри части тела, от -1 до 1 по ширине и высоте
+    private static final java.util.Map<MobEntity, Integer> BLEEDS = new java.util.HashMap<>();
+
+    // опасные зоны: шея, внутренняя сторона руки и бедра, область сердца
+    private static boolean artery(int part, double u, double v) {
+        return switch (part) {
+            case 0 -> v < -0.35;
+            case 1 -> (v > 0.72 && Math.abs(u) < 0.6) || (v > 0.15 && v < 0.55 && Math.abs(u) < 0.28);
+            case 2 -> v > -0.5 && v < 0.5 && u < -0.3;
+            case 3 -> v > -0.5 && v < 0.5 && u > 0.3;
+            case 4 -> v > 0.1 && u < -0.2;
+            case 5 -> v > 0.1 && u > 0.2;
+            default -> false;
+        };
+    }
+
     private static int pack(MobEntity mob, Vec3d at) {
         double yaw = Math.toRadians(mob.bodyYaw), k = mob.getHeight() / 1.95;
         Vec3d d = at.subtract(mob.getPos()).multiply(1 / k);
         double side = d.x * -Math.cos(yaw) + d.z * -Math.sin(yaw);
         double u = 0, v = 0;
-        for (double[] p : PARTS) {
+        boolean vessel = mob.getRandom().nextFloat() < Config.arteryChance;
+        for (int i = 0; i < PARTS.length; i++) {
+            double[] p = PARTS[i];
             if (side >= p[0] && side <= p[3] && d.y >= p[1] && d.y <= p[4]) {
                 u = (side - (p[0] + p[3]) / 2) / ((p[3] - p[0]) / 2);
                 v = ((p[1] + p[4]) / 2 - d.y) / ((p[4] - p[1]) / 2);
+                vessel |= artery(i, u, v);
                 break;
             }
         }
-        return ((int) (u * 100) + 100) * 256 + (int) (v * 100) + 100;
+        return (vessel ? 65536 : 0) + ((int) (u * 100) + 100) * 256 + (int) (v * 100) + 100;
     }
 
-    private static boolean isGunHit(DamageSource source) {
+    public static boolean isGunHit(DamageSource source) {
         if (!(source.getAttacker() instanceof LivingEntity shooter)) return false;
         return Registries.ITEM.getId(shooter.getMainHandStack().getItem()).getNamespace().contains("pointblank");
     }

@@ -88,12 +88,12 @@ public class EuphoriaClient implements ClientModInitializer {
             List<Mark> marks = MARKS.computeIfAbsent(wound.entityId(), id -> new ArrayList<>());
             if (marks.size() >= 6) marks.remove(0);
             marks.add(new Mark(wound.zone(), wound.front(),
-                    (wound.point() / 256 - 100) / 100f, (wound.point() % 256 - 100) / 100f, now));
+                    ((wound.point() & 0xFFFF) / 256 - 100) / 100f, ((wound.point() & 0xFFFF) % 256 - 100) / 100f, now));
             Balance balance = BALANCE.computeIfAbsent(wound.entityId(), id -> new Balance());
             float push = 3 + Math.min(wound.damage(), 10) * 0.6f;
             balance.vBack += wound.front() ? push : -push;
             int zone = wound.zone();
-            marks.get(marks.size() - 1).artery = Blood.hit(world, wound.entityId(), zone, wound.front(), wound.damage());
+            marks.get(marks.size() - 1).artery = Blood.hit(world, wound.entityId(), zone, wound.front(), wound.damage(), (wound.point() >> 16 & 1) == 1);
             Skeleton.hit(wound.entityId(), zone, wound.front(), wound.damage(),
                     context.client().player != null && context.client().player.getId() == wound.shooter());
             balance.hurt(wound.damage() >= 100, zone, wound.damage() >= 100 ? 10 : wound.damage());

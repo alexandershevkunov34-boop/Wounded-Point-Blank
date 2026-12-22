@@ -95,7 +95,7 @@ public final class Skeleton {
         b.age = 0;
         b.fade = 0;
         b.pain = Math.min(1, b.pain + 0.45f + power * 0.05f);
-        b.pendingPush += 0.03f + power * 0.005f;
+        b.pendingPush += 0.02f + power * 0.003f;
         b.lyingDir = null;
         b.handRight = b.handLeft = null;
         b.effort = 0;
@@ -104,13 +104,13 @@ public final class Skeleton {
             b.strength = 0;
         }
         b.burst += 1;
-        if (b.burst >= 2) b.retreat = 16; // пошёл назад под очередью
+        if (b.burst >= 2) b.retreat = 9; // пошёл назад под очередью
         if (down) {
             b.strength = 0;
             b.ground = 0;
             b.crawler = zone >= Wound.RLEG || java.util.concurrent.ThreadLocalRandom.current().nextBoolean();
         } else {
-            b.strength = Math.min(b.strength, 0.8f);
+            b.strength = Math.min(b.strength, 0.65f);
         }
         if (b.burst >= 5) { // слишком много попаданий: ноги не держат
             b.strength = 0;
@@ -184,7 +184,7 @@ public final class Skeleton {
         }
         Vec3d sideways = flat(b.p[HR].subtract(b.p[HL]));
         sideways = sideways.lengthSquared() < 0.001 ? new Vec3d(-forward.z, 0, forward.x) : sideways.normalize();
-        Vec3d retreat = forward.multiply((b.front ? -1 : 1) * 0.3 * b.retreat / 16.0);
+        Vec3d retreat = forward.multiply((b.front ? -1 : 1) * 0.14 * b.retreat / 9.0);
         if (b.stepWait > 0) b.stepWait--;
         if (standing && b.stepWait == 0) {
             Vec3d capture = com.add(velocity.multiply(10)).add(retreat);
@@ -260,13 +260,13 @@ public final class Skeleton {
             }
             if (crawling) {
                 for (int i = 0; i < 2; i++) { // руки по очереди: вынос, упор, тяга
-                    double phase = ((b.ground + i * 20) % 40) / 40.0;
+                    double phase = ((b.ground + i * 32) % 64) / 64.0;
                     boolean reaching = phase < 0.5;
                     double ahead = reaching ? -0.1 + 1.6 * phase : 0.7 - 1.6 * (phase - 0.5);
                     Vec3d to = base.add(crawl.multiply(0.62 + ahead)).add(right.multiply(i == 0 ? 0.42 : -0.42));
                     goal[i == 0 ? AR : AL] = new Vec3d(to.x, floor + (reaching ? 0.3 : 0.02), to.z);
                     muscle[i == 0 ? AR : AL] = 0.18f;
-                    if (!reaching) pulling = 0.004;
+                    if (!reaching) pulling = 0.0022;
                 }
                 muscle[FR] = muscle[FL] = 0.02f;
                 if (solid(world, base.add(crawl.multiply(1.35)).add(0, 0.3, 0))) {
@@ -275,7 +275,7 @@ public final class Skeleton {
                     b.lyingDir = new Vec3d(crawl.x * c - crawl.z * n, 0, crawl.x * n + crawl.z * c);
                 }
             } else if (b.pain > 0.1f) { // разные раны — разное поведение на земле
-                double rock = Math.sin((b.ground + e.getId()) * 0.09);
+                double rock = 0.5 * Math.sin((b.ground + e.getId()) * 0.05);
                 switch (b.zone) {
                     case Wound.HEAD -> {
                         goal[AR] = b.p[HEAD].add(right.multiply(0.15));
@@ -307,17 +307,14 @@ public final class Skeleton {
                 }
             }
         } else if (!dead && b.burst >= 2) {
-            double swing = b.age * 0.9;
             if (lying) { // закрывает голову
                 goal[AR] = b.p[HEAD].add(sideways.multiply(0.15));
                 goal[AL] = b.p[HEAD].subtract(sideways.multiply(0.15));
                 muscle[AR] = muscle[AL] = 0.2f;
-            } else { // пятится и размахивает руками
-                goal[AR] = b.p[SR].add(sideways.multiply(0.45)).add(forward.multiply(0.3 * Math.sin(swing)))
-                        .add(0, 0.25 * Math.cos(swing), 0);
-                goal[AL] = b.p[SL].subtract(sideways.multiply(0.45)).add(forward.multiply(0.3 * Math.sin(swing + 2)))
-                        .add(0, 0.25 * Math.cos(swing + 2), 0);
-                muscle[AR] = muscle[AL] = 0.14f;
+            } else { // пятится, руки безвольно опущены
+                goal[AR] = b.p[SR].add(0, -0.5, 0);
+                goal[AL] = b.p[SL].add(0, -0.5, 0);
+                muscle[AR] = muscle[AL] = 0.04f;
             }
         } else if (!dead && fallSpeed > 0.09 && !lying) {
             Vec3d ahead = flat(velocity).normalize().multiply(0.6);
@@ -344,14 +341,14 @@ public final class Skeleton {
         if (!dead && lying && !crawling && !rising && e.getHealth() < e.getMaxHealth() * 0.3f && b.burst < 2) {
             int hand = b.zone == Wound.RARM ? AL : AR;
             if ((b.ground + e.getId() * 11) % 70 < 35) {
-                goal[hand] = chest.add(forward.multiply(0.5)).add(0, 0.45 + 0.04 * Math.sin(b.age * 2.1), 0);
+                goal[hand] = chest.add(forward.multiply(0.5)).add(0, 0.45 + 0.015 * Math.sin(b.age * 0.9), 0);
                 muscle[hand] = 0.1f;
             }
         }
 
         // раненая конечность слабее
         if (standing && e.getHealth() < e.getMaxHealth() * 0.4f) { // кружится голова, ведёт из стороны в сторону
-            Vec3d sway = sideways.multiply(0.18 * Math.sin((b.age + e.getId()) * 0.17));
+            Vec3d sway = sideways.multiply(0.07 * Math.sin((b.age + e.getId()) * 0.06));
             for (int i = HEAD; i <= HL; i++) goal[i] = goal[i].add(sway);
         }
         float weak = 1 - 0.75f * b.pain;
@@ -545,7 +542,7 @@ public final class Skeleton {
                 goal[AR] = b.p[HEAD].add(sideways.multiply(0.15));
                 muscle[AR] = grip;
                 if (b.variant == 0) { goal[AL] = b.p[HEAD].subtract(sideways.multiply(0.15)); muscle[AL] = grip; }
-                if (b.variant == 1) goal[HEAD] = goal[HEAD].add(sideways.multiply(0.35 * Math.sin(b.age * 0.25)));
+                if (b.variant == 1) goal[HEAD] = goal[HEAD].add(sideways.multiply(0.12 * Math.sin(b.age * 0.08)));
                 if (b.variant == 2) kneel = 0.3;
             }
             case Wound.RARM, Wound.LARM -> {
@@ -601,7 +598,7 @@ public final class Skeleton {
             }
         }
         if (b.variant == 4 && b.age > 12 && b.age < 45) { // выставляет ладонь: «не стреляй»
-            goal[hand] = chest.add(forward.multiply(0.65)).add(0, 0.2 + 0.03 * Math.sin(b.age * 1.4), 0);
+            goal[hand] = chest.add(forward.multiply(0.65)).add(0, 0.2, 0);
             muscle[hand] = 0.2f;
         }
         if (b.zone == Wound.HEAD && b.age < 10) kneel = 0.45; // оглушён: подгибаются ноги

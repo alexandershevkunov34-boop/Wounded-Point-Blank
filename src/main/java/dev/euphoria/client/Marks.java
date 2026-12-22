@@ -78,7 +78,7 @@ public final class Marks {
         }
 
         float dry = Math.min(1, age / 900f), fade = age > 1000 ? Math.max(0, 1 - (age - 1000) / 200f) : 1;
-        int red = (int) (205 - 115 * dry), green = (int) (22 - 16 * dry), alpha = (int) (235 * fade);
+        int red = (int) (255 - 125 * dry), green = red, alpha = (int) (240 * fade);
 
         matrices.push();
         part.rotate(matrices);
@@ -86,7 +86,7 @@ public final class Marks {
         VertexConsumer hole = consumers.getBuffer(RenderLayer.getEntityTranslucent(HOLE));
         float[][] corners = {{-1, -1, 0, 0}, {-1, 1, 0, 1}, {1, 1, 1, 1}, {1, -1, 1, 0}};
         for (float[] c : corners) {
-            hole.vertex(entry, (mark.pts.get(0)[0] + c[0] * 1.25f) / 16f, (mark.pts.get(0)[1] + c[1] * 1.25f) / 16f, z / 16f)
+            hole.vertex(entry, (mark.pts.get(0)[0] + c[0] * 2.3f) / 16f, (mark.pts.get(0)[1] + c[1] * 2.3f) / 16f, z / 16f)
                     .color(255, 255, 255, alpha).texture(c[2], c[3]).overlay(OverlayTexture.DEFAULT_UV).light(light)
                     .normal(entry, 0, 0, nz);
         }
@@ -99,9 +99,9 @@ public final class Marks {
                 float dx = b[0] - a[0], dy = b[1] - a[1], len = MathHelper.sqrt(dx * dx + dy * dy);
                 if (len < 1e-4f) continue;
                 float px = -dy / len, py = dx / len; // поперёк потока
-                float w0 = 0.55f * (1 - 0.3f * i / n), w1 = 0.55f * (1 - 0.3f * (i + 1) / n);
+                float w0 = 0.8f * (1 - 0.25f * i / n), w1 = 0.8f * (1 - 0.25f * (i + 1) / n);
                 float v0 = (float) i / (n - 1), v1 = (float) (i + 1) / (n - 1);
-                if (i == n - 2) w1 = 0.8f; // капля на конце
+                if (i == n - 2) w1 = 1.1f; // капля на конце
                 put(flow, entry, a[0] - px * w0, a[1] - py * w0, zz, 0, v0, red, green, alpha, light, nz);
                 put(flow, entry, a[0] + px * w0, a[1] + py * w0, zz, 1, v0, red, green, alpha, light, nz);
                 put(flow, entry, b[0] + px * w1, b[1] + py * w1, zz, 1, v1, red, green, alpha, light, nz);
