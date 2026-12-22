@@ -24,7 +24,24 @@ public class EuphoriaClient implements ClientModInitializer {
     }
     public static final Map<Integer, Hit> HITS = new HashMap<>();
 
-    public record Mark(int zone, boolean front, float dx, float dy, long start) {}
+    public static final class Mark {
+        final int zone;
+        final boolean front;
+        final float dx, dy;
+        final long start;
+        public boolean artery;
+        public float acc, last = -1; // накопленная длина подтёка, время последнего обновления
+        public java.util.List<float[]> pts; // путь подтёка в координатах части тела
+
+        Mark(int zone, boolean front, float dx, float dy, long start) {
+            this.zone = zone; this.front = front; this.dx = dx; this.dy = dy; this.start = start;
+        }
+        public int zone() { return zone; }
+        public boolean front() { return front; }
+        public float dx() { return dx; }
+        public float dy() { return dy; }
+        public long start() { return start; }
+    }
     public static final Map<Integer, List<Mark>> MARKS = new HashMap<>();
 
     /** Тело как перевёрнутый маятник: тяжесть валит, мышцы держат. Градусы. */
@@ -66,7 +83,7 @@ public class EuphoriaClient implements ClientModInitializer {
             var world = context.client().world;
             if (world == null) return;
             long now = world.getTime();
-            MARKS.values().forEach(list -> list.removeIf(m -> now - m.start() > 600));
+            MARKS.values().forEach(list -> list.removeIf(m -> now - m.start() > 1200));
             MARKS.values().removeIf(List::isEmpty);
             List<Mark> marks = MARKS.computeIfAbsent(wound.entityId(), id -> new ArrayList<>());
             if (marks.size() >= 6) marks.remove(0);
@@ -76,7 +93,7 @@ public class EuphoriaClient implements ClientModInitializer {
             float push = 3 + Math.min(wound.damage(), 10) * 0.6f;
             balance.vBack += wound.front() ? push : -push;
             int zone = wound.zone();
-            Blood.hit(world, wound.entityId(), zone, wound.front(), wound.damage());
+            marks.get(marks.size() - 1).artery = Blood.hit(world, wound.entityId(), zone, wound.front(), wound.damage());
             Skeleton.hit(wound.entityId(), zone, wound.front(), wound.damage(),
                     context.client().player != null && context.client().player.getId() == wound.shooter());
             balance.hurt(wound.damage() >= 100, zone, wound.damage() >= 100 ? 10 : wound.damage());
@@ -101,6 +118,7 @@ public class EuphoriaClient implements ClientModInitializer {
                 ((Downed) e).euphoria$setDown(posture.down());
             }
         });
+        net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents.AFTER_ENTITIES.register(Blood::render);
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (client.isPaused()) return;
             BALANCE.values().removeIf(Balance::step);

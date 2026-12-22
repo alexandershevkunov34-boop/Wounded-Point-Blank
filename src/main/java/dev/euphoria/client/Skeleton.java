@@ -518,7 +518,14 @@ public final class Skeleton {
         }
     }
 
-    private static boolean solid(ClientWorld world, Vec3d p) {
+    public static boolean isLying(int id) {
+        Body b = BODIES.get(id);
+        return b != null && b.ground >= 6;
+    }
+
+    public static double floorY(ClientWorld world, Vec3d p) { return ground(world, p); }
+
+    public static boolean solid(ClientWorld world, Vec3d p) {
         BlockPos pos = BlockPos.ofFloored(p.x, p.y, p.z);
         for (Box box : world.getBlockState(pos).getCollisionShape(world, pos).getBoundingBoxes()) {
             if (box.offset(pos).contains(p)) return true;

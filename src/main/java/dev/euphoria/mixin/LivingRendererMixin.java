@@ -66,8 +66,8 @@ public abstract class LivingRendererMixin<T extends LivingEntity, M extends Enti
         var marks = EuphoriaClient.MARKS.get(entity.getId());
         if (marks == null || entity.isInvisible() || entity.isBaby()) return;
         for (var mark : marks) {
-            if (entity.getWorld().getTime() - mark.start() <= 600) {
-                Marks.draw(model, mark, matrices, consumers, light);
+            if (entity.getWorld().getTime() - mark.start() <= 1200) {
+                Marks.draw(model, mark, matrices, consumers, light, entity, tickDelta);
             }
         }
     }
