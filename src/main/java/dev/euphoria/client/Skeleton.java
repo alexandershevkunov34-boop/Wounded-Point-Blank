@@ -46,6 +46,20 @@ public final class Skeleton {
     }
     private static final Map<Integer, Body> BODIES = new HashMap<>();
 
+    /** Где в мире сейчас находится раненое место, или null без скелета. */
+    public static Vec3d woundPoint(int id, int zone) {
+        Body b = BODIES.get(id);
+        if (b == null || !b.ready) return null;
+        return switch (zone) {
+            case Wound.HEAD -> b.p[HEAD].lerp(mid(b.p[SR], b.p[SL]), 0.5);
+            case Wound.RARM -> b.p[SR].lerp(b.p[AR], 0.4);
+            case Wound.LARM -> b.p[SL].lerp(b.p[AL], 0.4);
+            case Wound.RLEG -> b.p[HR].lerp(b.p[FR], 0.4);
+            case Wound.LLEG -> b.p[HL].lerp(b.p[FL], 0.4);
+            default -> mid(mid(b.p[SR], b.p[SL]), mid(b.p[HR], b.p[HL]));
+        };
+    }
+
     public static boolean active(int id) { return BODIES.containsKey(id); }
     public static void clear() { BODIES.clear(); WOUNDED.clear(); }
 
@@ -74,7 +88,7 @@ public final class Skeleton {
         Body b = BODIES.computeIfAbsent(id, k -> new Body());
         boolean down = damage >= 100;
         float power = down ? 10 : Math.min(damage, 10);
-        if (b.burst < 0.5f || b.zone != zone) b.variant = java.util.concurrent.ThreadLocalRandom.current().nextInt(3);
+        if (b.burst < 0.5f || b.zone != zone) b.variant = java.util.concurrent.ThreadLocalRandom.current().nextInt(5);
         b.zone = zone;
         b.front = front;
         b.owner = owner;
@@ -326,6 +340,15 @@ public final class Skeleton {
             }
         }
 
+        // при смертельных ранах: дрожит и тянет руку к стрелку
+        if (!dead && lying && !crawling && !rising && e.getHealth() < e.getMaxHealth() * 0.3f && b.burst < 2) {
+            int hand = b.zone == Wound.RARM ? AL : AR;
+            if ((b.ground + e.getId() * 11) % 70 < 35) {
+                goal[hand] = chest.add(forward.multiply(0.5)).add(0, 0.45 + 0.04 * Math.sin(b.age * 2.1), 0);
+                muscle[hand] = 0.1f;
+            }
+        }
+
         // раненая конечность слабее
         if (standing && e.getHealth() < e.getMaxHealth() * 0.4f) { // кружится голова, ведёт из стороны в сторону
             Vec3d sway = sideways.multiply(0.18 * Math.sin((b.age + e.getId()) * 0.17));
@@ -562,6 +585,19 @@ public final class Skeleton {
             goal[hand] = chest.add(forward.multiply(0.55)).add(0, 0.3, 0);
             muscle[hand] = 0.22f;
         }
+        if (b.variant == 3) { // разворачивает от удара, переступает вполоборота
+            double angle = (right || b.zone == Wound.HEAD ? 0.9 : -0.9) * b.pain;
+            for (int i : new int[] {SR, SL}) {
+                Vec3d rel = goal[i].subtract(chest);
+                goal[i] = chest.add(rel.x * Math.cos(angle) - rel.z * Math.sin(angle), rel.y,
+                        rel.x * Math.sin(angle) + rel.z * Math.cos(angle));
+            }
+        }
+        if (b.variant == 4 && b.age > 12 && b.age < 45) { // выставляет ладонь: «не стреляй»
+            goal[hand] = chest.add(forward.multiply(0.65)).add(0, 0.2 + 0.03 * Math.sin(b.age * 1.4), 0);
+            muscle[hand] = 0.2f;
+        }
+        if (b.zone == Wound.HEAD && b.age < 10) kneel = 0.45; // оглушён: подгибаются ноги
         double bend = b.variant == 0 ? 0.3 * b.pain : 0.1 * b.pain;
         for (int i : new int[] {HEAD, SR, SL}) goal[i] = goal[i].add(forward.multiply(bend)).add(0, -kneel * b.pain, 0);
         goal[HR] = goal[HR].add(0, -kneel * b.pain, 0);

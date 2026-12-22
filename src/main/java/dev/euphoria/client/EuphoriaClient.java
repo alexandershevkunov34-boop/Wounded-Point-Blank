@@ -71,11 +71,12 @@ public class EuphoriaClient implements ClientModInitializer {
             List<Mark> marks = MARKS.computeIfAbsent(wound.entityId(), id -> new ArrayList<>());
             if (marks.size() >= 6) marks.remove(0);
             marks.add(new Mark(wound.zone(), wound.front(),
-                    (float) Math.random() * 2 - 1, (float) Math.random() * 2 - 1, now));
+                    (wound.point() / 256 - 100) / 100f, (wound.point() % 256 - 100) / 100f, now));
             Balance balance = BALANCE.computeIfAbsent(wound.entityId(), id -> new Balance());
             float push = 3 + Math.min(wound.damage(), 10) * 0.6f;
             balance.vBack += wound.front() ? push : -push;
             int zone = wound.zone();
+            Blood.hit(world, wound.entityId(), zone, wound.front(), wound.damage());
             Skeleton.hit(wound.entityId(), zone, wound.front(), wound.damage(),
                     context.client().player != null && context.client().player.getId() == wound.shooter());
             balance.hurt(wound.damage() >= 100, zone, wound.damage() >= 100 ? 10 : wound.damage());
@@ -103,8 +104,11 @@ public class EuphoriaClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (client.isPaused()) return;
             BALANCE.values().removeIf(Balance::step);
-            if (client.world != null) Skeleton.tickAll(client.world);
+            if (client.world != null) {
+                Skeleton.tickAll(client.world);
+                Blood.tick(client.world);
+            }
         });
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> { HITS.clear(); MARKS.clear(); BALANCE.clear(); Springs.clear(); Skeleton.clear(); });
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> { HITS.clear(); MARKS.clear(); BALANCE.clear(); Springs.clear(); Skeleton.clear(); Blood.clear(); });
     }
 }

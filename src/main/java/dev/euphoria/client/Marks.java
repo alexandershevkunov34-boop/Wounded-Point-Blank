@@ -22,7 +22,7 @@ public final class Marks {
         if (model instanceof BipedEntityModel<?> m) {
             switch (mark.zone()) {
                 case Wound.HEAD -> { part = m.head; y = -4; depth = 4; }
-                case Wound.TORSO -> { part = m.body; y = 5; x = mark.dx(); }
+                case Wound.TORSO -> { part = m.body; y = 6; x = mark.dx() * 2.5f; }
                 case Wound.RARM -> { part = m.rightArm; x = -1; y = 3; }
                 case Wound.LARM -> { part = m.leftArm; x = 1; y = 3; }
                 case Wound.RLEG -> { part = m.rightLeg; y = 4; }
@@ -41,7 +41,7 @@ public final class Marks {
             y = 3;
         }
         if (part == null) return;
-        y += mark.dy() * 1.5f;
+        y += mark.dy() * (mark.zone() == Wound.TORSO ? 4f : 2.5f);
         float z = (depth + 0.6f) * (mark.front() ? -1 : 1);
 
         matrices.push();

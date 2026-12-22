@@ -22,6 +22,7 @@ import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.passive.AnimalEntity;
 import net.minecraft.registry.Registries;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
 public class Euphoria implements ModInitializer {
@@ -61,9 +62,8 @@ public class Euphoria implements ModInitializer {
                 mob.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS, 80, 1, false, false));
             }
             stopKnockback(mob);
-            blood((ServerWorld) mob.getWorld(), point[0], 6, 0.07);
 
-            Wound wound = new Wound(mob.getId(), zone, down ? 100 : taken, front, shooter.getId());
+            Wound wound = new Wound(mob.getId(), zone, down ? 100 : taken, front, shooter.getId(), pack(mob, point[0]));
             for (ServerPlayerEntity player : PlayerLookup.tracking(mob)) {
                 ServerPlayNetworking.send(player, wound);
             }
@@ -74,8 +74,7 @@ public class Euphoria implements ModInitializer {
             Vec3d to = source.getAttacker().getPos().subtract(mob.getPos());
             double yaw = Math.toRadians(mob.bodyYaw);
             boolean front = to.x * -Math.sin(yaw) + to.z * Math.cos(yaw) > 0;
-            blood((ServerWorld) mob.getWorld(), mob.getBoundingBox().getCenter(), 10, 0.1);
-            Wound wound = new Wound(mob.getId(), Wound.TORSO, 100, front, source.getAttacker().getId());
+            Wound wound = new Wound(mob.getId(), Wound.TORSO, 100, front, source.getAttacker().getId(), 25700);
             for (ServerPlayerEntity player : PlayerLookup.tracking(mob)) {
                 ServerPlayNetworking.send(player, wound);
             }
@@ -115,7 +114,6 @@ public class Euphoria implements ModInitializer {
             Vec3d to = NoPenaltyTargeting.findFrom(passive, 12, 6, stun.threat);
             if (to != null) passive.getNavigation().startMovingTo(to.x, to.y, to.z, 1.35);
         }
-        if (stun.age % 9 == 0) blood((ServerWorld) mob.getWorld(), mob.getPos().add(stun.offset), 1, 0.01);
         return stun.age >= Math.max(70, stun.time + 1);
     }
 
@@ -128,6 +126,64 @@ public class Euphoria implements ModInitializer {
     private static void blood(ServerWorld world, Vec3d at, int count, double speed) {
         world.spawnParticles(new DustParticleEffect(new Vector3f(0.45f, 0.0f, 0.0f), 0.8f),
                 at.x, at.y, at.z, count, 0.05, 0.05, 0.05, speed);
+    }
+
+    // коробки частей тела в системе моба: {вбок от, снизу, спереди от, вбок до, верх, спереди до}
+    private static final double[][] PARTS = {
+            {-0.25, 1.5, -0.25, 0.25, 2.0, 0.25},    // голова
+            {-0.25, 0.75, -0.13, 0.25, 1.5, 0.13},   // корпус
+            {0.25, 0.75, -0.13, 0.5, 1.5, 0.13},     // правая рука
+            {-0.5, 0.75, -0.13, -0.25, 1.5, 0.13},   // левая рука
+            {0, 0, -0.13, 0.25, 0.75, 0.13},         // правая нога
+            {-0.25, 0, -0.13, 0, 0.75, 0.13}};       // левая нога
+
+    private static int bipedZone(MobEntity mob, Vec3d from, Vec3d to, Vec3d[] out) {
+        double yaw = Math.toRadians(mob.bodyYaw), k = mob.getHeight() / 1.95;
+        Vec3d right = new Vec3d(-Math.cos(yaw), 0, -Math.sin(yaw)), forward = new Vec3d(-Math.sin(yaw), 0, Math.cos(yaw));
+        Vec3d a = from.subtract(mob.getPos()), b = to.subtract(mob.getPos());
+        Vec3d start = new Vec3d(a.dotProduct(right), a.y, a.dotProduct(forward)).multiply(1 / k);
+        Vec3d end = new Vec3d(b.dotProduct(right), b.y, b.dotProduct(forward)).multiply(1 / k);
+        Vec3d dir = end.subtract(start).normalize();
+        int best = 1;
+        double nearest = Double.MAX_VALUE, miss = Double.MAX_VALUE;
+        Vec3d hit = null;
+        for (int i = 0; i < PARTS.length; i++) {
+            double[] p = PARTS[i];
+            Box box = new Box(p[0], p[1], p[2], p[3], p[4], p[5]);
+            Vec3d point = box.raycast(start, end).orElse(null);
+            if (point != null && point.distanceTo(start) < nearest) {
+                nearest = point.distanceTo(start);
+                best = i;
+                hit = point;
+            } else if (hit == null) { // разброс увёл луч мимо: берём ближайшую часть
+                Vec3d center = box.getCenter();
+                Vec3d closest = start.add(dir.multiply(center.subtract(start).dotProduct(dir)));
+                if (closest.distanceTo(center) < miss) {
+                    miss = closest.distanceTo(center);
+                    best = i;
+                }
+            }
+        }
+        if (hit == null) hit = new Box(PARTS[best][0], PARTS[best][1], PARTS[best][2],
+                PARTS[best][3], PARTS[best][4], PARTS[best][5]).getCenter();
+        out[0] = mob.getPos().add(right.multiply(hit.x * k)).add(forward.multiply(hit.z * k)).add(0, hit.y * k, 0);
+        return best; // номера частей совпадают с зонами
+    }
+
+    // место раны внутри части тела, от -1 до 1 по ширине и высоте
+    private static int pack(MobEntity mob, Vec3d at) {
+        double yaw = Math.toRadians(mob.bodyYaw), k = mob.getHeight() / 1.95;
+        Vec3d d = at.subtract(mob.getPos()).multiply(1 / k);
+        double side = d.x * -Math.cos(yaw) + d.z * -Math.sin(yaw);
+        double u = 0, v = 0;
+        for (double[] p : PARTS) {
+            if (side >= p[0] && side <= p[3] && d.y >= p[1] && d.y <= p[4]) {
+                u = (side - (p[0] + p[3]) / 2) / ((p[3] - p[0]) / 2);
+                v = ((p[1] + p[4]) / 2 - d.y) / ((p[4] - p[1]) / 2);
+                break;
+            }
+        }
+        return ((int) (u * 100) + 100) * 256 + (int) (v * 100) + 100;
     }
 
     private static boolean isGunHit(DamageSource source) {
@@ -149,16 +205,11 @@ public class Euphoria implements ModInitializer {
         double height = offset.y / mob.getHeight();
         boolean right = side > 0;
 
-        if (mob instanceof AnimalEntity) {
-            if (height < 0.5) {
-                if (front > 0) return right ? Wound.RFRONT : Wound.LFRONT;
-                return right ? Wound.RLEG : Wound.LLEG;
-            }
-            return height > 0.75 && front > 0 ? Wound.HEAD : Wound.TORSO;
+        if (!(mob instanceof AnimalEntity)) return bipedZone(mob, from, to, out);
+        if (height < 0.5) {
+            if (front > 0) return right ? Wound.RFRONT : Wound.LFRONT;
+            return right ? Wound.RLEG : Wound.LLEG;
         }
-        if (height > 0.75) return Wound.HEAD;
-        if (height < 0.4) return right ? Wound.RLEG : Wound.LLEG;
-        if (Math.abs(side) > mob.getWidth() * 0.25) return right ? Wound.RARM : Wound.LARM;
-        return Wound.TORSO;
+        return height > 0.75 && front > 0 ? Wound.HEAD : Wound.TORSO;
     }
 }
