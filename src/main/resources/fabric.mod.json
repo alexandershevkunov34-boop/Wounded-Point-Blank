@@ -1,8 +1,16 @@
 {
-  "schemaVersion": 1, "id": "pb_euphoria", "version": "0.20.0", "name": "Point Blank Euphoria",
-  "environment": "*",
-  "entrypoints": { "main": ["dev.euphoria.Euphoria"], "client": ["dev.euphoria.client.EuphoriaClient"] },
-  "mixins": ["pb_euphoria.mixins.json"],
-  "depends": { "minecraft": "1.21.1", "fabricloader": ">=0.16", "fabric-api": "*", "java": ">=21" },
-  "recommends": { "pointblank": "*" }
+  "schemaVersion": 1,
+  "id": "freecursor",
+  "version": "1.0.0",
+  "name": "Free Cursor",
+  "description": "Свободный курсор от первого лица",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.freecursor.FreeCursorClient"] },
+  "mixins": ["freecursor.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.16.9",
+    "minecraft": "1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
 }

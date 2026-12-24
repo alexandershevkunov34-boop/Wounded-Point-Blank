@@ -1,16 +1,16 @@
-# Point Blank Euphoria (Fabric 1.21.1)
+# Free Cursor — Fabric 1.21.1 (нужен Fabric API)
 
 ## Сборка на GitHub
-1. Создай пустой репозиторий на github.com.
-2. В папке проекта (где лежит build.gradle):
+1. Залейте содержимое папки в репозиторий (включая скрытую папку .github).
+2. Actions → build → скачайте артефакт freecursor.
+3. Jar без "-sources" положите в mods вместе с Fabric API.
 
-       git init -b main
-       git add .
-       git commit -m "pb-euphoria"
-       git remote add origin https://github.com/ЛОГИН/РЕПОЗИТОРИЙ.git
-       git push -u origin main
+Локально: Java 21, команда `./gradlew build` (Gradle скачается сам).
 
-3. Вкладка Actions → build → последний запуск → Artifacts → mod.
+## Управление
+- Мышь — курсор; ЛКМ/ПКМ действуют на блок или сущность под курсором.
+- Зажать колесико — поворот камеры как стиком геймпада, курсор стоит на месте. Короткий клик — выбрать блок.
+- Курсор за пределами центральной зоны — камера поворачивается туда.
+- V — включить/выключить режим.
 
-Gradle wrapper не нужен: нужную версию Gradle ставит сам workflow.
-Локально: Java 21 и Gradle 8.12, команда `gradle build`, результат в build/libs.
+Работает от первого лица и от третьего со спины. Настройки — в Config.java.

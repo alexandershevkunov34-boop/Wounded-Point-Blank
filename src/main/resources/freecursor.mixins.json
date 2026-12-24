@@ -1,0 +1,10 @@
+{
+  "required": true,
+  "package": "dev.freecursor.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "MouseMixin", "LivingEntityRendererMixin", "PbGunRecoilMixin", "PbCameraRecoilMixin", "EntityMixin", "GameRendererMixin", "MinecraftClientMixin", "InGameHudMixin",
+    "HeldItemRendererMixin", "InteractionManagerMixin", "ClientPlayerEntityMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}
