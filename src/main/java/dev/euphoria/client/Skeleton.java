@@ -40,6 +40,8 @@ public final class Skeleton {
         int variant;
         float heading = Float.NaN;
         Vec3d lyingDir, handRight, handLeft; // направление лежащего тела и точки упора ладоней
+        Vec3d shot = Vec3d.ZERO; // направление последней пули
+        int deadArm, buckle;
         int lie = 1; // 1 — лежит ничком, -1 — на спине (чтобы не переворачивало)
         float effort; // насколько решительно пытается встать
         float burst; // сколько пуль поймано за последнее время
@@ -84,13 +86,16 @@ public final class Skeleton {
         m.hat.copyTransform(m.head);
     }
 
-    public static void hit(int id, int zone, boolean front, float damage, boolean owner) {
+    public static void hit(int id, int zone, boolean front, float damage, boolean owner, Vec3d shot) {
         Body b = BODIES.computeIfAbsent(id, k -> new Body());
         boolean down = damage >= 100;
         float power = down ? 10 : Math.min(damage, 10);
         if (b.burst < 0.5f || b.zone != zone) b.variant = java.util.concurrent.ThreadLocalRandom.current().nextInt(5);
         b.zone = zone;
         b.front = front;
+        b.shot = shot;
+        if (zone == Wound.RARM || zone == Wound.LARM) b.deadArm = 90; // рука повисает плетью
+        if (zone == Wound.RLEG || zone == Wound.LLEG) b.buckle = 50;  // нога подламывается
         b.owner = owner;
         b.age = 0;
         b.fade = 0;
@@ -148,24 +153,15 @@ public final class Skeleton {
         b.pain *= 0.975f;
         b.burst = Math.max(0, b.burst - 0.04f);
         if (b.retreat > 0) b.retreat--;
+        if (b.deadArm > 0) b.deadArm--;
+        if (b.buckle > 0) b.buckle--;
         System.arraycopy(b.p, 0, b.shown, 0, N);
 
         Vec3d forward = forward(e.bodyYaw);
         if (b.pendingPush > 0) { // пуля толкает именно раненую точку
-            Vec3d push = forward.multiply(b.front ? -b.pendingPush : b.pendingPush);
-            int point = switch (b.zone) {
-                case Wound.HEAD -> HEAD;
-                case Wound.RARM -> AR;
-                case Wound.LARM -> AL;
-                case Wound.RLEG -> FR;
-                case Wound.LLEG -> FL;
-                default -> SR;
-            };
-            for (int i = 0; i < N; i++) {
-                float share = i == point ? 1 : (i <= SL ? 0.45f : 0.15f);
-                if (b.zone == Wound.TORSO && (i == SL || i == SR)) share = 1;
-                b.old[i] = b.old[i].subtract(push.multiply(share));
-            }
+            // толчок идёт по направлению пули и сильнее всего там, куда попали
+            Vec3d push = b.shot.multiply(b.pendingPush);
+            for (int i = 0; i < N; i++) b.old[i] = b.old[i].subtract(push.multiply(share(b.zone, i)));
             b.pendingPush = 0;
         }
 
@@ -184,7 +180,7 @@ public final class Skeleton {
         }
         Vec3d sideways = flat(b.p[HR].subtract(b.p[HL]));
         sideways = sideways.lengthSquared() < 0.001 ? new Vec3d(-forward.z, 0, forward.x) : sideways.normalize();
-        Vec3d retreat = forward.multiply((b.front ? -1 : 1) * 0.14 * b.retreat / 9.0);
+        Vec3d retreat = b.shot.multiply(0.16 * b.retreat / 9.0);
         if (b.stepWait > 0) b.stepWait--;
         if (standing && b.stepWait == 0) {
             Vec3d capture = com.add(velocity.multiply(10)).add(retreat);
@@ -350,6 +346,23 @@ public final class Skeleton {
         if (standing && e.getHealth() < e.getMaxHealth() * 0.4f) { // кружится голова, ведёт из стороны в сторону
             Vec3d sway = sideways.multiply(0.07 * Math.sin((b.age + e.getId()) * 0.06));
             for (int i = HEAD; i <= HL; i++) goal[i] = goal[i].add(sway);
+        }
+        // раненая нога не держит: таз проседает на эту сторону и заваливается по ходу пули
+        if (standing && b.buckle > 0 && (b.zone == Wound.RLEG || b.zone == Wound.LLEG)) {
+            float give = Math.min(1, b.buckle / 30f);
+            int hip = b.zone == Wound.RLEG ? HR : HL;
+            goal[hip] = goal[hip].add(0, -0.22 * give, 0);
+            for (int i = HEAD; i <= HL; i++) goal[i] = goal[i].add(b.shot.multiply(0.12 * give)).add(0, -0.06 * give, 0);
+            muscle[b.zone == Wound.RLEG ? FR : FL] *= 0.4f;
+        }
+        // простреленная рука висит и болтается сама по себе
+        if (b.deadArm > 0 && b.zone == Wound.RARM) muscle[AR] = 0;
+        if (b.deadArm > 0 && b.zone == Wound.LARM) muscle[AL] = 0;
+        // при смерти: редкие слабые судороги
+        if (lying && !dead && e.getHealth() < e.getMaxHealth() * 0.25f && (b.age + e.getId() * 3) % 37 == 0) {
+            int limb = AR + e.getRandom().nextInt(4);
+            b.old[limb] = b.old[limb].add((e.getRandom().nextDouble() - 0.5) * 0.06, -0.02,
+                    (e.getRandom().nextDouble() - 0.5) * 0.06);
         }
         float weak = 1 - 0.75f * b.pain;
         if (b.zone == Wound.RARM) muscle[AR] *= weak;
@@ -609,6 +622,18 @@ public final class Skeleton {
     }
 
     // стопа не может перейти на чужую сторону от таза
+    // какая доля толчка достаётся каждой точке тела
+    private static float share(int zone, int i) {
+        return switch (zone) {
+            case Wound.HEAD -> i == HEAD ? 1f : i <= SL ? 0.45f : i <= HL ? 0.15f : 0.05f;
+            case Wound.RARM -> i == AR ? 1f : i == SR ? 0.8f : i == SL ? 0.25f : i == HEAD ? 0.2f : 0.1f;
+            case Wound.LARM -> i == AL ? 1f : i == SL ? 0.8f : i == SR ? 0.25f : i == HEAD ? 0.2f : 0.1f;
+            case Wound.RLEG -> i == FR ? 1f : i == HR ? 0.85f : i == HL ? 0.4f : i <= SL ? 0.25f : 0.1f;
+            case Wound.LLEG -> i == FL ? 1f : i == HL ? 0.85f : i == HR ? 0.4f : i <= SL ? 0.25f : 0.1f;
+            default -> i == SR || i == SL ? 1f : i == HEAD ? 0.55f : i <= HL ? 0.35f : i <= AL ? 0.3f : 0.05f;
+        };
+    }
+
     private static void keepSide(Body b, int foot, int sign) {
         Vec3d across = flat(b.p[HR].subtract(b.p[HL]));
         if (across.lengthSquared() < 0.001) return;

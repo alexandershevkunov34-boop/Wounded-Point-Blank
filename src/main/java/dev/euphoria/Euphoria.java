@@ -65,11 +65,12 @@ public class Euphoria implements ModInitializer {
                 int time = down ? 75 : 35;
                 mob.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS, time, 6, false, false));
                 if (down) mob.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS, time, 4, false, false));
-                Vec3d away = new Vec3d(-toShooter.x, 0, -toShooter.z).normalize();
+                Vec3d shot = point[0].subtract(shooter.getEyePos());
+                Vec3d away = new Vec3d(shot.x, 0, shot.z).normalize(); // пятится туда, куда летела пуля
                 // при ранении в ногу стоит на месте, иначе чаще пятится
-                boolean back = !leg && !down;
+                boolean back = !down;
                 double force = Math.min(0.17, 0.06 + strong * 0.012);
-                STUNS.put(mob, new Stun(back ? away.multiply(force) : Vec3d.ZERO, point[0].subtract(mob.getPos()),
+                STUNS.put(mob, new Stun(back ? away.multiply(leg ? force * 0.5 : force) : Vec3d.ZERO, point[0].subtract(mob.getPos()),
                         time, down, load, shooter.getPos()));
             }
             if (zone == Wound.RARM || zone == Wound.LARM) {
@@ -77,7 +78,7 @@ public class Euphoria implements ModInitializer {
             }
             stopKnockback(mob);
 
-            int packed = pack(mob, point[0]);
+            int packed = pack(mob, point[0]) | shotAngle(shooter.getEyePos(), point[0]) << 17;
             if ((packed >> 16 & 1) == 1 && Config.bleedPerSecond > 0) BLEEDS.put(mob, Config.bleedSeconds * 20);
             Wound wound = new Wound(mob.getId(), zone, down ? 100 : strong, front, shooter.getId(), packed);
             for (ServerPlayerEntity player : PlayerLookup.tracking(mob)) {
@@ -90,7 +91,8 @@ public class Euphoria implements ModInitializer {
             Vec3d to = source.getAttacker().getPos().subtract(mob.getPos());
             double yaw = Math.toRadians(mob.bodyYaw);
             boolean front = to.x * -Math.sin(yaw) + to.z * Math.cos(yaw) > 0;
-            Wound wound = new Wound(mob.getId(), Wound.TORSO, 100, front, source.getAttacker().getId(), 25700);
+            Wound wound = new Wound(mob.getId(), Wound.TORSO, 100, front, source.getAttacker().getId(),
+                    25700 | shotAngle(source.getAttacker().getEyePos(), mob.getBoundingBox().getCenter()) << 17);
             for (ServerPlayerEntity player : PlayerLookup.tracking(mob)) {
                 ServerPlayNetworking.send(player, wound);
             }
@@ -187,6 +189,12 @@ public class Euphoria implements ModInitializer {
     }
 
     // место раны внутри части тела, от -1 до 1 по ширине и высоте
+    // горизонтальное направление выстрела в градусах (как yaw)
+    private static int shotAngle(Vec3d from, Vec3d to) {
+        Vec3d d = to.subtract(from);
+        return ((int) Math.round(Math.toDegrees(Math.atan2(-d.x, d.z))) + 360) % 360;
+    }
+
     private static final java.util.Map<MobEntity, Integer> BLEEDS = new java.util.HashMap<>();
 
     // опасные зоны: шея, внутренняя сторона руки и бедра, область сердца

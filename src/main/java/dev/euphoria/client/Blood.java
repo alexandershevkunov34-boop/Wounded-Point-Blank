@@ -42,7 +42,8 @@ public final class Blood {
     }
     private static final class Source {
         int entity, zone, age;
-        boolean artery, front;
+        boolean artery;
+        Vec3d out; // куда ушла пуля
         Splat pool;
     }
     private static final List<Drop> DROPS = new ArrayList<>();
@@ -52,17 +53,17 @@ public final class Blood {
     public static void clear() { DROPS.clear(); SPLATS.clear(); SOURCES.clear(); }
 
     /** Новое ранение. Возвращает true, если задета артерия. */
-    public static boolean hit(ClientWorld world, int entity, int zone, boolean front, float damage, boolean artery) {
+    public static boolean hit(ClientWorld world, int entity, int zone, boolean front, float damage, boolean artery, Vec3d shot) {
         var random = ThreadLocalRandom.current();
         Source s = new Source();
         s.entity = entity;
         s.zone = zone;
-        s.front = front;
+        s.out = shot;
         s.artery = artery; // решает сервер по месту попадания
         SOURCES.add(s);
         if (SOURCES.size() > 40) SOURCES.remove(0);
         if (world.getEntityById(entity) instanceof LivingEntity e) {
-            Vec3d at = place(e, zone), out = facing(e).multiply(front ? -1 : 1);
+            Vec3d at = place(e, zone), out = shot;
             spray(at, out, 16, 0.04, 0.3, 0.12, 0.012f, 0.025f, 14, true);  // кровавый туман
             spray(at, out, 9, 0.2, 0.55, 0.1, 0.022f, 0.05f, 45, false);     // тяжёлые брызги
             spray(at, out.multiply(-1), 5, 0.05, 0.2, 0.1, 0.012f, 0.025f, 14, true); // входное отверстие
@@ -94,7 +95,7 @@ public final class Blood {
         var random = ThreadLocalRandom.current();
         SOURCES.removeIf(s -> {
             if (!(world.getEntityById(s.entity) instanceof LivingEntity e) || ++s.age > (s.artery ? 170 : 280)) return true;
-            Vec3d at = place(e, s.zone), out = facing(e).multiply(s.front ? -1 : 1);
+            Vec3d at = place(e, s.zone), out = s.out;
             float left = 1 - s.age / (s.artery ? 170f : 280f); // давление падает
             if (s.artery) {
                 int beat = s.age % 14; // толчок в такт сердцу
@@ -105,6 +106,10 @@ public final class Blood {
                 }
             } else if (random.nextFloat() < 0.32f * left) {
                 spray(at, Vec3d.ZERO, 1, 0, 0, 0.012, 0.018f, 0.03f, 60, false); // капает
+            }
+            if (s.zone == Wound.TORSO && s.age % 70 > 62 && s.age < 220) { // кашляет кровью
+                spray(place(e, Wound.HEAD), facing(e), 1, 0.05, 0.12, 0.05, 0.012f, 0.022f, 14, true);
+                if (s.age % 4 == 0) spray(place(e, Wound.HEAD), facing(e), 1, 0.06, 0.1, 0.03, 0.015f, 0.025f, 30, false);
             }
             if (Skeleton.isLying(s.entity) && left > 0.05f) { // лёжа истекает кровью в лужу
                 Vec3d floor = new Vec3d(at.x, Skeleton.floorY(world, at), at.z);

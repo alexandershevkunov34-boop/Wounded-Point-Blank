@@ -12,6 +12,7 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.util.math.Vec3d;
 
 public class EuphoriaClient implements ClientModInitializer {
     public static final int DURATION = 80;
@@ -93,9 +94,11 @@ public class EuphoriaClient implements ClientModInitializer {
             float push = 3 + Math.min(wound.damage(), 10) * 0.6f;
             balance.vBack += wound.front() ? push : -push;
             int zone = wound.zone();
-            marks.get(marks.size() - 1).artery = Blood.hit(world, wound.entityId(), zone, wound.front(), wound.damage(), (wound.point() >> 16 & 1) == 1);
+            double angle = Math.toRadians(wound.point() >> 17 & 511);
+            Vec3d shot = new Vec3d(-Math.sin(angle), 0, Math.cos(angle)); // куда летела пуля
+            marks.get(marks.size() - 1).artery = Blood.hit(world, wound.entityId(), zone, wound.front(), wound.damage(), (wound.point() >> 16 & 1) == 1, shot);
             Skeleton.hit(wound.entityId(), zone, wound.front(), wound.damage(),
-                    context.client().player != null && context.client().player.getId() == wound.shooter());
+                    context.client().player != null && context.client().player.getId() == wound.shooter(), shot);
             balance.hurt(wound.damage() >= 100, zone, wound.damage() >= 100 ? 10 : wound.damage());
             boolean rightSide = zone == Wound.RARM || zone == Wound.RLEG || zone == Wound.RFRONT;
             balance.vSide += zone <= Wound.TORSO ? (float) (Math.random() - 0.5) * 3 : (rightSide ? -3 : 3);
